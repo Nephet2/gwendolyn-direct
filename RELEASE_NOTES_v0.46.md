@@ -6,10 +6,10 @@ This experimental variant is copied from the preserved v0.45 Director Personalit
 
 - Three model tools for the localhost-only Signal Lab bridge:
   - read offline state;
-  - apply independent Stairway and Moaner semantic states;
+  - apply independent top and bottom electrode semantic states;
   - offline neutral.
 - Signal-specific tool routing so Signal Lab requests do not compete with Vector tools.
-- Explicit Signal Lab language bypasses the legacy deterministic Vector parser, preventing Moaner/Stairway intensity descriptions from being misrouted as Vector spatial-gain commands.
+- Explicit Signal Lab language bypasses the legacy deterministic Vector parser, preventing bottom/top electrode intensity descriptions from being misrouted as Vector spatial-gain commands.
 - Grounded requested/executed/failed logging through the existing action ledger.
 - Explicit offline/no-audio facts in tool results and narration guidance.
 - Awareness of Signal Lab v0.4 operator-owned presets, cascaded secondary AM and optional FM movement controls.

@@ -7,5 +7,5 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-".venv\Scripts\python.exe" gwendolyn_direct.py
+".venv\Scripts\python.exe" gwendolyn_vector.py
 pause

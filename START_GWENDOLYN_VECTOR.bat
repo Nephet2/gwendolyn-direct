@@ -8,4 +8,4 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-start "Gwendolyn Vector" ".venv\Scripts\python.exe" gwendolyn_direct.py
+start "Gwendolyn Vector" ".venv\Scripts\python.exe" gwendolyn_vector.py

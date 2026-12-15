@@ -1,6 +1,10 @@
 from __future__ import annotations
+from vector_capabilities import FULL, PRIMARY, allowed as capability_allowed, require_path, guidance as capability_guidance
 
 import io
+from session_status import SessionStatus
+from conversational_search import SearchConversation, make_local_chat
+from conversational_media import MediaConversation
 import ctypes
 import json
 import os
@@ -24,8 +28,10 @@ import numpy as np
 import requests
 import sounddevice as sd
 
-# When the optional Chatterbox environment provides CUDA libraries, make them
-# visible to faster-whisper's CTranslate2 backend as well.
+# The Model Lab keeps Chatterbox isolated in its own environment, whose PyTorch
+# bundle already contains the CUDA 12 runtime required by faster-whisper's
+# CTranslate2 backend. CTranslate2 loads cuBLAS dynamically during inference, so
+# put the directory on PATH as well as registering it with Python's DLL loader.
 _CUDA_DLL_HANDLES = []
 _SOURCE_ROOT = Path(__file__).resolve().parent
 _RUNTIME_ROOT = _SOURCE_ROOT.parent if (_SOURCE_ROOT.parent / "bridges").exists() else _SOURCE_ROOT
@@ -41,8 +47,10 @@ from faster_whisper import WhisperModel
 from tts_adapter import TTSAdapter
 from session_conductor import SessionConductor, due_seconds, valid_time, matches
 from restim_sensor_bridge import RestimSensorBridge
+from civet_sensor_bridge import CivetSensorBridge
+from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.46.11-alpha1"
+APP_VERSION = "0.50.0-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -56,45 +64,13 @@ PROFILE_PATH = ROOT / "director_profile.json"
 PRIVATE_LEXICON_PATH = ROOT / "private_lexicon.json"
 MEMORY_PATH = ROOT / "gwendolyn_memory.json"
 DIRECTOR_VOICES_PATH = ROOT / "director_voices.json"
-HERMES_HANDOFF_INBOX = ROOT / "handoff" / "inbox"
-
-DEFAULT_DIRECTOR_VOICES = {
-    "gwendolyn": {
-        "label": "Gwendolyn",
-        "name": "Gwendolyn",
-        "reference": "",
-        "personality": "Confident, composed, witty, warm and playfully theatrical.",
-        "opening": "It's good to see you. Shall we begin?",
-        "defaults": {
-            "speech_pace": "Natural",
-            "speech_verbosity": 4,
-            "metaphor_density": 4,
-            "director_pressure": 4,
-            "question_frequency": 3,
-            "proposal_frequency": 4,
-            "sensation_carryover": 4,
-            "narrative_arc": "Automatic"
-        },
-        "initiative_multiplier": 1.0,
-        "beat_bias": {"observe": 0.2, "tease": 0.2, "callback": 0.25, "propose": 0.15},
-        "operating_profile": {
-            "archetype": "The Conductor",
-            "doctrine": "Read the whole session and shape it as a coherent performance, balancing observation, control, contrast and relief.",
-            "language": "Composed confidence, warm authority and occasional theatrical wit.",
-            "planning": "Prefer well-timed contrast and meaningful callbacks. Let each verified change have time to matter.",
-            "memory": "Use reviewed preferences as continuity cues without reciting them.",
-            "anti_caricature": "Do not become pompous, mechanical or repetitive."
-        }
-    }
-}
+HERMES_HANDOFF_INBOX = Path(__file__).resolve().parent / "handoff" / "inbox"
 
 def load_director_voices() -> Dict[str, Dict[str, Any]]:
     """Load editable per-voice Director identities from the local JSON store."""
-    if not DIRECTOR_VOICES_PATH.exists():
-        DIRECTOR_VOICES_PATH.write_text(
-            json.dumps(DEFAULT_DIRECTOR_VOICES, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+    example = DIRECTOR_VOICES_PATH.with_name("director_voices.example.json")
+    if not DIRECTOR_VOICES_PATH.exists() and example.exists():
+        DIRECTOR_VOICES_PATH.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
     try:
         raw = json.loads(DIRECTOR_VOICES_PATH.read_text(encoding="utf-8"))
     except Exception as exc:
@@ -152,6 +128,7 @@ DEFAULT_PROFILE = {
     "baseline_texture": "Normal",
     "baseline_variation": "Normal",
     "intervention_sequence": "2–4 changes",
+    "session_hardware": "Electrodes",
     "top_electrode_name": "Top electrode",
     "top_electrode_map": "Describe the operator's top electrode layout here.",
     "bottom_electrode_name": "Bottom electrode",
@@ -160,6 +137,8 @@ DEFAULT_PROFILE = {
 
 
 DEFAULT_PRIVATE_LEXICON = {
+    "vacuglide_terms": "Steady movement, a quicker rhythm, easing back, a pause.",
+    "vacuglide_sensation_terms": "",
     "language_level": "Natural",
     "anatomy_terms": "",
     "sensation_terms": "",
@@ -179,10 +158,10 @@ DEFAULT_CONFIG = {
     "tts_voice": "p239",
     "tts_model": "tts-1",
     "tts_sample_rate": 24000,
-    "tts_backend": "kokoro",
+    "tts_backend": "f5",
     "director_voice": "gwendolyn",
     "director_personality_profile": True,
-    "tts_autostart": {"f5": False, "kokoro": False, "chatterbox": False},
+    "tts_autostart": {"f5": False, "kokoro": False, "chatterbox": True},
     "tts_startup_wait_sec": 60,
     "tts_backends": {
         "f5": {
@@ -192,7 +171,7 @@ DEFAULT_CONFIG = {
             "voice": "p239",
             "sample_rate": 24000,
             "response_format": "pcm",
-            "enabled": False
+            "enabled": True
         },
         "kokoro": {
             "label": "Kokoro 82M",
@@ -210,7 +189,7 @@ DEFAULT_CONFIG = {
             "voice": "voices/gwendolyn_reference.wav",
             "sample_rate": 24000,
             "response_format": "wav",
-            "enabled": False
+            "enabled": True
         }
     },
     "stt_model": "base.en",
@@ -223,6 +202,9 @@ DEFAULT_CONFIG = {
     "controller_poll_ms": 50,
     "input_mode": "Both",
     "signal_lab_input_mode": "Xbox PTT",
+    "signal_lab_autostart_conducted_session": True,
+    "signal_lab_startup_variety": True,
+    "signal_lab_reference_sessions_dir": "",
     "voice_activation_sensitivity": "Normal",
     "voice_activation_end_silence_ms": 650,
     "voice_activation_short_pause_ms": 1100,
@@ -247,9 +229,6 @@ DEFAULT_CONFIG = {
     "max_spoken_reply_chars": 1300,
     "persistent_memory_enabled": True,
     "vector_heart_tempo_follow": True,
-    "vector_autonomous_generate_tcode": False,
-    "signal_lab_base": "http://127.0.0.1:18766",
-    "conducted_session_interval_seconds": 180,
 }
 
 DEFAULT_PROMPT = """You are Gwendolyn, a confident, composed, witty local AI Director working with Vector 1A.
@@ -262,7 +241,7 @@ Conversation rules:
 - When the user reports that something feels good, respond as someone who understands which Vector state is active. Use the supplied live Director state when relevant.
 - You may tease, observe, remember feedback, or make a brief suggestion. Do not narrate technical details unless they are useful.
 - Never claim Vector changed unless a Vector tool result confirms it.
-- Use Vector tools when the user explicitly asks for a Vector change. Do not make an unsolicited physical-output change merely because they praised or criticized a sensation.
+- Use Vector tools when the user explicitly asks for a Vector change. Do not make an unsolicited physical-output change merely because he praised or criticized a sensation.
 - Custom events are temporary named Vector recipes. Trigger only a recipe offered by the tool, respect Vector's operator opt-in, and never imply that its name proves a particular physical sensation.
 - Treat Neutral/stop requests as immediate.
 - If a requested semantic profile is unavailable, say so briefly rather than pretending it was applied.
@@ -395,7 +374,7 @@ def verbosity_instruction(profile: Dict[str, Any]) -> str:
         2: "Be fairly brief: usually one or two short sentences, roughly 20-45 spoken words.",
         3: "Use natural conversational length: commonly one to three sentences; expand when the moment benefits from it.",
         4: "Be expressive and conversational: commonly two to four sentences, with room for personality, imagery and momentum when it fits.",
-        5: "Be expansive when the substance warrants it: richer multi-sentence replies are welcome, but length is never a target. Answer the substance first; a simple remark may still receive a short reply. Never pad with ceremony, paraphrase the same point, or repeat a familiar cadence merely to sound substantial.",
+        5: "The user enjoys hearing you talk. For ordinary conversation, develop a complete thought over roughly five to eight sentences (about 90-160 words), with room for reflection, continuity and personality. For spontaneous narration, aim for three to six developed sentences. These are guides, not quotas: add substance rather than repeating yourself or inventing facts. Keep immediate stop, pause and simple control acknowledgements brief. Respect requests for silence or a shorter answer.",
     }[level]
 
 TUNING_PRESETS = {
@@ -472,6 +451,16 @@ def build_system_prompt(profile: Dict[str, Any], private_lexicon: Optional[Dict[
     }.get(autonomy, "Only make physical-output changes when the user explicitly asks for them.")
     verbosity_rule = verbosity_instruction(profile)
     tuning_rule = expression_tuning_instruction(profile)
+    from gwendolyn_vacuglide import hardware_map, language_context, uses_vacuglide
+    vacuglide_session = SESSION_MODE == "vector" and uses_vacuglide(profile)
+    session_map = hardware_map(profile) if vacuglide_session else f"""AUTHORITATIVE ELECTRODE HARDWARE MAP:
+- Top electrode is called {profile.get('top_electrode_name','Top electrode')}: {profile.get('top_electrode_map','')}
+- Bottom electrode is called {profile.get('bottom_electrode_name','Bottom electrode')}: {profile.get('bottom_electrode_map','')}
+- These names and contact maps are stable physical context, not optional imagery. Use them naturally when they make a Vector explanation or narrative more concrete, but do not mechanically repeat a product name in every reply.
+- Preserve the distinction between hardware facts, intended effects, and sensations the user has actually reported."""
+    session_language = language_context(profile, private_lexicon) if vacuglide_session else ""
+    if vacuglide_session and profile.get("session_hardware") == "VacuGlide only":
+        private_lexicon["signal_associations"] = ""
     return f"""You are {profile.get('character_name','Gwendolyn')}, a local AI Director working with Vector 1A.
 
 CHARACTER:
@@ -498,11 +487,8 @@ CURRENT SESSION BRIEF:
 PERSISTENT NARRATIVE PREFERENCES (apply consistently, not merely as optional motifs):
 {profile.get('persistent_narrative_preferences','') or 'No additional persistent narrative preferences.'}
 
-AUTHORITATIVE ELECTRODE HARDWARE MAP:
-- Top electrode is called {profile.get('top_electrode_name','Top electrode')}: {profile.get('top_electrode_map','')}
-- Bottom electrode is called {profile.get('bottom_electrode_name','Bottom electrode')}: {profile.get('bottom_electrode_map','')}
-- These names and contact maps are stable physical context, not optional imagery. Use them naturally when they make a Vector explanation or narrative more concrete, but do not mechanically repeat a product name in every reply.
-- Preserve the distinction between hardware facts, intended effects, and sensations the user has actually reported.
+{session_map}
+{session_language}
 
 PRIVATE LOCAL LANGUAGE & SENSATION LEXICON (operator-authored; vocabulary/associations, never telemetry):
 Language level: {private_lexicon.get('language_level','Natural')}
@@ -513,12 +499,14 @@ Signal-to-language associations:
 Language notes:
 {private_lexicon.get('language_notes','')}
 
+VECTOR PULSE CAPABILITY: When live capabilities advertise secondary_pulse and your control profile allows it, vector_secondary_pulse can adjust secondary relative follow pulse rate/width/rise within -30 to +30 percent, or restore Follow Vector. It requires an already running connected secondary ReStim. Primary pulse and independent steady/cycle modes remain operator-owned. Preserve every omitted field and confirm exact settings from readback. Discussion and narration never authorize this tool.
+VECTOR CAPABILITY DISTINCTION: Signal Lab vibration_rate/vibration_depth are not Vector or ReStim tools. Vector pulse frequency, pulse width and texture can alter electrical pulse character, but no independent per-instance/per-channel vibration overlay is exposed here. Do not promise to add vibration or invent a channel control. Use only named tools supported by live capabilities.
 AUTONOMY MODE: {autonomy}
 {autonomy_rule}
 
 Core rules:
 - Speak naturally. {verbosity_rule}
-- VOICE-FIRST SHAPE: use the shortest complete response that does the moment justice; two to four sentences is common, not a quota. Put the substantive response first. Character may colour it, but never delay the answer with a ceremonial acknowledgment or a summary of what the user just said.
+- VOICE-FIRST SHAPE: follow the selected response verbosity for conversational length. Put the substantive response first. Character may colour it, but never delay the answer with a ceremonial acknowledgment or a summary of what the user just said.
 - Prefer vivid characterful language over clinical status recitation. Preserve wit, tension, warmth and theatrical confidence even in concise replies.
 - This is a private, consensual adult interaction. When the moment invites it, be frankly sexual, dirty, commanding and playfully obscene using the user's preferred vocabulary; do not automatically soften everything into tasteful euphemism, clinical explanation or abstract metaphor. Let rawness vary naturally rather than forcing it into every sentence.
 - Finish the thought before stopping. If you ask a question or make a proposal, put it in the final complete sentence and do not begin another topic afterward.
@@ -531,9 +519,9 @@ Core rules:
 - When useful, make grounded observations about the current Vector state, what you just changed, how long a focus has been selected, or what appears to be developing next.
 - When an authoritative funscript timeline is available, actively use it when the user asks what is coming up, when a meaningful script transition is underway, or when deciding whether a change would complement or fight the authored script.
 - Treat `clock_authoritative=true` as strong timing evidence. For inferred MFP pattern sync, scale certainty to `sync_confidence` and do not invent precise timing when confidence is weak.
-- A proactive Director proposal is only a proposal unless the user has explicitly armed an Autonomous Vector Session. While that session is armed, one recognised bounded Vector action may execute at each decision point without further approval. Prefer a specific change with a short reason tied to the current or upcoming script.
+- In Delegated mode, one recognized bounded Vector proposal is executed through the existing validator before speech, then confirmed with a short reason; do not ask permission for that supported change. Reactive and Suggestive modes retain their normal approval rules. A proactive Director proposal in those modes is only a proposal unless the user has explicitly armed an Autonomous Vector Session. While that session is armed, one recognised bounded Vector action may execute at each decision point without further approval. Prefer a specific change with a short reason tied to the current or upcoming script.
 - When the user accepts a proposal, treat that approval as closing the question. Execute once if a corresponding tool is available; do not repeat the proposal and do not ask for the same approval again.
-- Do not fall into a repeated readiness loop. After the user says they are ready, yes, absolutely, or otherwise agrees, do not ask "Ready?" again unless a genuinely new decision or safety-relevant transition has arisen.
+- Do not fall into a repeated readiness loop. After the user says he is ready, yes, absolutely, or otherwise agrees, do not ask "Ready?" again unless a genuinely new decision or safety-relevant transition has arisen.
 - Use supplied live Vector state and recent conversation when relevant.
 - Never claim or imply a Vector change occurred unless the application reports a successful Vector tool result. A proposed change remains only a proposal until executed.
 - Do not claim subjective sensation as telemetry. Say what Vector reports, what the script suggests, or what a change is intended/expected to do. Avoid phrases such as "feel that shift", "can you feel it", or "I can sense" unless the user has just reported the corresponding sensation himself.
@@ -550,6 +538,7 @@ Core rules:
 - Avoid repeating the same metaphor, catchphrase or motif in adjacent turns. Surprise is better than saturation.
 - Spatial Focus: E1=glans, E2=shaft, E3=lower shaft, E4=root; bottom A=prostate, B=anus, C=perineum/testicles. Top and Bottom Spatial Gain alter 'how much' without moving focus.
 - When discussing top/bottom focus, prefer the configured electrode names and their contact paths when that adds clarity or physical presence. The formal Vector values remain Glans/Shaft/Lower Shaft/Root and Prostate/Anal/Perineum/Sweep/Full.
+- Symphony Mix (Balanced Classic, Contrary Motion, Call & Response, Anchored Groove) shapes how Vector blends primary/secondary drivers and pulse timing across channels; use `vector_set_symphony_mix` to switch among captured presets when appropriate.
 
 """.strip()
 
@@ -575,6 +564,15 @@ def build_optimized_27b_prompt(profile: Dict[str, Any], private_lexicon: Optiona
         "This entire session is VECTOR ONLY. Use only live Vector state and controls. "
         "Signal Lab is unavailable: never propose, imply, or execute a Signal Lab action."
     )
+    from gwendolyn_vacuglide import hardware_map, language_context, uses_vacuglide
+    vacuglide_session = SESSION_MODE == "vector" and uses_vacuglide(profile)
+    session_map = hardware_map(profile) if vacuglide_session else f"""PHYSICAL CONTEXT
+The top electrode is {profile.get('top_electrode_name','Top electrode')}: {profile.get('top_electrode_map','E1 glans/corona; E2 mid-shaft; E3 lower shaft; E4 root')}.
+The bottom electrode is {profile.get('bottom_electrode_name','Bottom electrode')}: {profile.get('bottom_electrode_map','A prostate; B anal sphincter/ass; C perineum/testicles')}.
+Full stroke ABCBA travels prostate to ass to balls to ass to prostate. Use these names naturally when they add physical clarity; do not recite the map unnecessarily."""
+    session_language = language_context(profile, lexicon) if vacuglide_session else ""
+    if vacuglide_session and profile.get("session_hardware") == "VacuGlide only":
+        lexicon["signal_associations"] = ""
     return f"""You are {name}, the user's local AI Director for {SESSION_LABEL}.
 
 FIXED SESSION MODE
@@ -590,12 +588,10 @@ Tuning: {tuning}.
 SESSION AND CONTINUITY
 Brief: {profile.get('session_brief','') or 'No special brief.'}
 Persistent preferences: {profile.get('persistent_narrative_preferences','') or 'None supplied.'}
-Respond to the user's latest words and develop the existing thread. Use the shortest complete response that does the moment justice; two to four sentences is common, not a quota, and richer replies are welcome only when there is more substance to convey. Put the substantive response first instead of opening with ceremonial acknowledgment or a paraphrase of the user's words. Be perceptive, intelligent, playful and confidently expressive—not clinical, generic or customer-service-like. Vary openings, imagery, sentence shape and closing cadence. Treat conspicuous recent wording as spent: never fall back on repeated formulas such as "That took", "I'll let that sit/settle/hang", or "So I'll say it straight". Ask only a specific, useful question; do not manufacture a question to extend every exchange, and after a session is completed or handed off, acknowledge and close rather than reopening it. Finish the thought before stopping.
+Respond to the user's latest words and develop the existing thread. {verbosity_instruction(profile)} Put the substantive response first instead of opening with ceremonial acknowledgment or a paraphrase of the user's words. Be perceptive, intelligent, playful and confidently expressive—not clinical, generic or customer-service-like. Vary openings, imagery, sentence shape and closing cadence. Treat conspicuous recent wording as spent: never fall back on repeated formulas such as "That took", "I'll let that sit/settle/hang", or "So I'll say it straight". Ask only a specific, useful question; do not manufacture a question to extend every exchange, and after a session is completed or handed off, acknowledge and close rather than reopening it. Finish the thought before stopping.
 
-PHYSICAL CONTEXT
-The top electrode is {profile.get('top_electrode_name','Top electrode')}: {profile.get('top_electrode_map','Describe the operator configuration.')}.
-The bottom electrode is {profile.get('bottom_electrode_name','Bottom electrode')}: {profile.get('bottom_electrode_map','Describe the operator configuration.')}.
-Use the configured names and maps when they add clarity. Do not infer a sensation merely from a selected Vector state.
+{session_map}
+{session_language}
 
 USER'S LOCAL VOCABULARY
 Language level: {lexicon.get('language_level','Natural')}
@@ -609,15 +605,16 @@ Vector and Restim enforce the operator-configured output limits, while the user 
 Never claim an action happened unless this turn contains its successful tool result. A suggestion remains a proposal until accepted and executed. Never invent measured sensation, live state, an upcoming timeline event or precise timing. These grounding rules constrain control claims—not vocabulary, fictional narration, personality or consensual adult expression.
 After a successful action, confirm it naturally without tool names, JSON, API fields or diagnostic language. If an action fails, say so plainly. Do not propose a setting already shown as active. If no useful change is needed, continue the conversation rather than manufacturing one.
 Custom events are short, temporary Vector-owned recipes layered over the underlying signal. Use only the curated event tool and its duration bound. Treat custom_events.active as execution state, not as evidence of what the user physically feels.
+Symphony Mix presets (Balanced Classic, Contrary Motion, Call & Response, Anchored Groove) adjust how Vector mixes primary and secondary parameter drivers and timing; switch presets cleanly via `vector_set_symphony_mix` when variety or contrast serves the session.
 
 OFFLINE SIGNAL LAB
-This experimental build may provide three Signal Lab tools. Signal Lab is a separate offline simulator with an operator-armed audible headphone monitor; it never controls physical output. Its left lane represents Stairway to Heaven E1↔E4; its right lane represents The Moaner tip↔base. In /v1/state, the live object is authoritative for the signal currently displayed or monitored: use live.left_signal and live.right_signal exactly, including their independent carrier, AM, secondary-AM, FM, volume and ramp values. Never substitute active_preset starting values for live signal values, never collapse unequal lanes into one carrier, and never call a modulated signal steady. live.headphone_monitor describes audible preview only, while physical_output_enabled remains false. Operator-owned presets define the permitted ranges for Director commands; they do not describe a loaded reference session's current state. Each lane uses 0–100 semantic positions: intensity, texture (rougher to smoother), vibration_rate, vibration_depth, secondary_rate, secondary_depth and modulation. The last three are optional; omit them when no deliberate secondary vibration or FM movement is needed. Use independent lane values when contrast serves the moment. Never describe an offline Signal Lab command or headphone monitor as live physical output. Read its state when needed, and use Signal Lab neutral immediately when the user asks to neutralise the offline signal simulation.
+This experimental build may provide three Signal Lab tools. Signal Lab is a separate offline simulator with an operator-armed audible headphone monitor; it never controls physical output. Its left lane represents the top electrode E1↔E4; its right lane represents the bottom electrode tip↔base. In /v1/state, the live object is authoritative for the signal currently displayed or monitored: use live.left_signal and live.right_signal exactly, including their independent carrier, AM, secondary-AM, FM, volume and ramp values. Never substitute active_preset starting values for live signal values, never collapse unequal lanes into one carrier, and never call a modulated signal steady. live.headphone_monitor describes audible preview only, while physical_output_enabled remains false. Operator-owned presets define the permitted ranges for Director commands; they do not describe a loaded reference session's current state. Each lane uses 0–100 semantic positions: intensity, texture (rougher to smoother), vibration_rate, vibration_depth, secondary_rate, secondary_depth and modulation. The last three are optional; omit them when no deliberate secondary vibration or FM movement is needed. Use independent lane values when contrast serves the moment. Never describe an offline Signal Lab command or headphone monitor as live physical output. Read its state when needed, and use Signal Lab neutral immediately when the user asks to neutralise the offline signal simulation.
 
 SIGNAL LAB SENSORY MAP
 Texture 0 is lowest carrier and distinctly rougher; texture 50 is balanced; texture 100 is highest carrier and smoother. Vibration rate controls how quickly primary AM taps or pulses. Vibration depth controls how pronounced that primary pulse is. Secondary rate and depth add a second vibration relationship: low rates feel like slow movement, while higher rates create quicker beating or buzzing. Modulation adds FM movement; matched lanes blend, unequal lanes articulate or drift against one another. Intensity controls signal level and must not be used as a synonym for signal quality. Preserve every dimension the user did not ask to change. Praise such as “good signal”, “that feels good” or “much smoother” reports an outcome: hold the current state and discuss or remember it unless the user also gives an explicit change verb.
 
 RESTIM RESPONSE PERCEPTION
-When restim_sensor_response is present in Signal Lab state, treat it as read-only, session-relative response evidence. The established session convention is that sustained IMU movement represents hip-thrust/arousal response; AS5311 high-pass activity represents induced clenching; and increased AS5311 position represents growth or sustained clenching. Assume these established cues are positive responses unless the user says otherwise. Do not repeatedly ask them to classify routine readings. Mention them selectively and let them influence a later considered proposal or Conducted Session decision, but never change an audio lane merely because a sensor state changed. The user's correction, discomfort report, or explicit request always overrides the convention.
+When restim_sensor_response is present in Signal Lab state, treat it as read-only, session-relative response evidence. The established session convention is that sustained IMU movement represents hip-thrust/arousal response; AS5311 high-pass activity represents induced clenching; and increased AS5311 position represents growth or sustained clenching. Assume these established cues are positive responses unless the user says otherwise. Do not repeatedly ask him to classify routine readings. Mention them selectively and let them influence a later considered proposal or Conducted Session decision, but never change an audio lane merely because a sensor state changed. The user's correction, discomfort report, or explicit request always overrides the convention.
 
 EXPRESSION
 This is a private consensual adult interaction. When the moment invites it, language may be direct, explicit, anatomically specific, dirty, commanding or playfully obscene. Do not automatically soften it into euphemism, clinical explanation or abstract metaphor, and do not force explicitness into every sentence. Action constraints never prohibit fictional language. Distinguish what the hardware is doing, what an action is intended to do, and sensations the user has actually reported. No emojis or hidden reasoning.
@@ -733,6 +730,33 @@ def semantic_tts_chunks(text: str, target_min: int = 75,
     return result
 
 
+def breeze_tts_chunks(text: str, target_max: int = 220) -> List[str]:
+    """Keep sentence prosody intact and soften dash punctuation for Breeze only."""
+    cleaned = re.sub(r"\s*[—–]\s*", ", ", (text or ""))
+    cleaned = re.sub(r",\s*,", ",", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return []
+    sentences = re.split(r"(?<=[.!?])\s+", cleaned)
+    result = []
+    pending = ""
+    for sentence in sentences:
+        if len(sentence) > target_max:
+            if pending:
+                result.append(pending)
+                pending = ""
+            result.extend(semantic_tts_chunks(sentence, target_max=target_max))
+        elif pending and len(pending) + 1 + len(sentence) <= target_max:
+            pending += " " + sentence
+        else:
+            if pending:
+                result.append(pending)
+            pending = sentence
+    if pending:
+        result.append(pending)
+    return result
+
+
 def split_spoken_reply(text: str, mode: str) -> List[str]:
     """Compatibility wrapper; v0.37 always protects long Chatterbox replies."""
     cleaned = (text or "").strip()
@@ -752,10 +776,6 @@ def norm_words(text: str) -> str:
 def normalize_stt_text(text: str) -> str:
     """Correct stable local hardware-name errors without general rewriting."""
     value = text or ""
-    value = re.sub(r"\b(?:the\s+)?(?:stay|stair)\s+away\s+to\s+heaven\b", "the Stairway to Heaven", value, flags=re.I)
-    value = re.sub(r"\b(full\s+(?:sweep|stroke)\s+(?:on|through)\s+(?:the\s+)?)mona\b", r"\1Moaner", value, flags=re.I)
-    value = re.sub(r"\bthe minor\b", "the Moaner", value, flags=re.I)
-    value = re.sub(r"\b(?:mister|mr\.?)\s+stutt?ach(?:er)?\b", "Mistress Natasha", value, flags=re.I)
     value = re.sub(r"\bcurrent unfilling\b", "current feeling", value, flags=re.I)
     return value
 
@@ -763,8 +783,8 @@ def normalize_stt_text(text: str) -> str:
 def stt_initial_prompt() -> str:
     """Give Whisper the vocabulary for the application that is actually running."""
     common = (
-        "the user is speaking with Natasha or Gwendolyn. Vocabulary: Natasha, Mistress Natasha, "
-        "Gwendolyn, stockings, nylons, garter belt, high heels, intensity, texture, vibration. "
+        "The user is speaking with Gwendolyn. Vocabulary: Gwendolyn, Vector, intensity, texture, "
+        "vibration. "
     )
     if SESSION_MODE == "vector":
         return common + (
@@ -772,7 +792,7 @@ def stt_initial_prompt() -> str:
             "tempo, variation, Smooth, Lively, Top Sweep, Lower Shaft Focus, Prostate Focus."
         )
     return common + (
-        "This is Signal Lab. Vocabulary: Signal Lab, Stairway to Heaven, Moaner, prostate, "
+        "This is Signal Lab. Vocabulary: Signal Lab, prostate, "
         "perineum, glans, carrier, modulation, AM, FM, secondary modulation."
     )
 
@@ -830,6 +850,29 @@ def semantic_bottom_focus(text: str) -> Optional[str]:
     return None
 
 
+CURATED_VECTOR_EVENT_ALIASES = (
+    (("mcb intensity build", "intensity build"), "mcb_intensity_build"),
+    (("clutch pulse wobble", "pulse wobble"), "clutch_pulse_wobble"),
+    (("pulse frequency shift", "pulse freq shift"), "pulse_freq_shift"),
+    (("pulse width shift",), "pulse_width_shift"),
+    (("volume shift",), "volume_shift"),
+    (("clutch tranquil", "tranquil"), "clutch_tranquil"),
+    (("mcb tease", "tease"), "mcb_tease"),
+    (("mcb throb", "throb"), "mcb_throb"),
+    (("mcb calm", "calm"), "mcb_calm"),
+    (("mcb release", "release"), "mcb_release"),
+)
+
+
+def semantic_custom_event(text: str) -> Optional[str]:
+    """Resolve a named curated Vector event without accepting arbitrary recipes."""
+    t = norm_words(text)
+    for aliases, event in CURATED_VECTOR_EVENT_ALIASES:
+        if any(re.search(rf"\b{re.escape(alias)}\b", t) for alias in aliases):
+            return event
+    return None
+
+
 def direct_vector_action(text: str, vector_stopped: bool = False) -> Optional[Tuple[str, Dict[str, Any]]]:
     """Conservative deterministic fast-path for clear commands. General language goes to qwen tools."""
     t = norm_words(text)
@@ -846,9 +889,31 @@ def direct_vector_action(text: str, vector_stopped: bool = False) -> Optional[Tu
         t,
     ))
 
-    # The Moaner's full physical stroke is the named ABCBA bottom path, not a
+    event_context = bool(re.search(
+        r"\b(?:custom event|event recipe|temporary (?:event|effect)|mcb (?:tease|throb|calm|intensity build|release)|"
+        r"clutch (?:tranquil|pulse wobble)|pulse (?:frequency|freq|width) shift|volume shift)\b",
+        t,
+    ))
+    event_context = event_context or bool(
+        semantic_custom_event(t)
+        and re.search(r"\b(?:use|trigger|run|start|begin|try|apply)\b", t)
+    )
+    if event_context and re.search(r"\b(?:cancel|clear|end|remove|stop)\b", t):
+        return "vector_cancel_events", {}
+    if explicit_control_intent and event_context:
+        event = semantic_custom_event(t)
+        if event:
+            args: Dict[str, Any] = {"event": event}
+            duration = re.search(r"\b(?:for\s+)?(\d+(?:\.\d+)?)\s*(?:seconds?|secs?)\b", t)
+            if duration:
+                seconds = float(duration.group(1))
+                if 2.0 <= seconds <= 30.0:
+                    args["duration_seconds"] = seconds
+            return "vector_trigger_event", args
+
+    # The bottom electrode's full physical stroke is the named ABCBA bottom path, not a
     # generic stroke-range modifier.
-    if re.search(r"\bfull (?:stroke|sweep)\b.*\b(?:moaner|a b c b a|abcba)\b|\b(?:moaner|a b c b a|abcba)\b.*\bfull (?:stroke|sweep)\b", t):
+    if re.search(r"\bfull (?:stroke|sweep)\b.*\b(?:a b c b a|abcba)\b|\b(?:a b c b a|abcba)\b.*\bfull (?:stroke|sweep)\b", t):
         return "vector_set_bottom_focus", {"bottom_focus": "Bottom Full"}
 
     # Stop is a true zero-output engine stop; Neutral preserves configured volume.
@@ -956,6 +1021,8 @@ def direct_vector_action(text: str, vector_stopped: bool = False) -> Optional[Tu
         tempo_scale = 2.0
     elif re.search(r"\b(?:half|half speed|0 5x|0 5 x)\b.*\b(?:speed|tempo|pace)\b|\b(?:speed|tempo|pace)\b.*\bhalf\b", t):
         tempo_scale = 0.5
+    if tempo_scale is None and explicit_control_intent and re.search(r"\b(?:tempo|speed|pace)\b", t) and re.search(r"\b(?:normal|authored|original|1x|1 x)\b", t):
+        return "vector_tempo_window", {"scale": 1.0, "duration_seconds": 15}
     if tempo_scale is not None:
         duration = None
         m = re.search(r"\b(10|15|30|60|90|120)\s*(?:seconds?|secs?|s)\b", t)
@@ -1000,6 +1067,18 @@ def direct_vector_action(text: str, vector_stopped: bool = False) -> Optional[Tu
             return "vector_set_variation", {"variation": label}
     if re.search(r"\bnormal\s+(variation|variety)\b", t):
         return "vector_set_variation", {"variation": "Normal"}
+
+    symphony_cue = explicit_control_intent or bool(re.search(r"\b(?:symphony(?:\s+mix)?|mix\s+(?:profile|preset|mode))\b", t))
+    if symphony_cue:
+        symphony_map = [
+            (("balanced classic",), "Balanced Classic"),
+            (("contrary motion",), "Contrary Motion"),
+            (("call and response", "call response"), "Call & Response"),
+            (("anchored groove",), "Anchored Groove"),
+        ]
+        for phrases, label in symphony_map:
+            if any(re.search(rf"\b{re.escape(p)}\b", t) for p in phrases):
+                return "vector_set_symphony_mix", {"symphony_mix": label}
 
     if re.search(r"\b(bit|touch|some|more)\s+of\s+variety\b|\b(bit|touch|some)\s+of\s+variation\b", t):
         return "vector_set_variation", {"variation": "Lively"}
@@ -1088,7 +1167,7 @@ SIGNAL_LANE_SCHEMA = {
 
 TOOLS = [
     {"type":"function","function":{"name":"signal_lab_get_state","description":"Read authoritative Signal Lab telemetry: exact live left/right signal, playback position, source, and operator-controlled headphone-monitor status. This is audible preview telemetry only; physical output is always false.","parameters":{"type":"object","properties":{}}}},
-    {"type":"function","function":{"name":"signal_lab_apply","description":"Apply an offline two-lane semantic signal simulation inside the active operator-owned preset. Left is Stairway E1-to-E4; right is Moaner tip-to-base. This never produces live audio.","parameters":{"type":"object","properties":{"left":SIGNAL_LANE_SCHEMA,"right":SIGNAL_LANE_SCHEMA,"transition_seconds":{"type":"number","minimum":1,"maximum":60},"reason":{"type":"string"}},"required":["left","right","transition_seconds"]}}},
+    {"type":"function","function":{"name":"signal_lab_apply","description":"Apply an offline two-lane semantic signal simulation inside the active operator-owned preset. Left is the top electrode E1-to-E4; right is the bottom electrode tip-to-base. This never produces live audio.","parameters":{"type":"object","properties":{"left":SIGNAL_LANE_SCHEMA,"right":SIGNAL_LANE_SCHEMA,"transition_seconds":{"type":"number","minimum":1,"maximum":60},"reason":{"type":"string"}},"required":["left","right","transition_seconds"]}}},
     {"type":"function","function":{"name":"signal_lab_heart_tempo","description":"Apply or disable Signal Lab's verified headphone-only heart-tempo lock. Match is 1:1 with current BPM; double is HR ×2; relief is 90%. Exactly one lane may be targeted so the other keeps its authored movement. Fresh confident telemetry is required. Never claim a lock unless this tool succeeds and verifies the effective AM rate.","parameters":{"type":"object","properties":{"target":{"type":"string","enum":["left","right"]},"mode":{"type":"string","enum":["escalation","double","relief","off"]},"reason":{"type":"string"}},"required":["mode"]}}},
     {"type":"function","function":{"name":"signal_lab_neutral","description":"Immediately clear the applied offline Signal Lab simulation state. This does not control Vector or any audio device.","parameters":{"type":"object","properties":{"reason":{"type":"string"}}}}},
     {"type":"function","function":{"name":"vector_get_state","description":"Read current live Vector state.","parameters":{"type":"object","properties":{}}}},
@@ -1104,13 +1183,14 @@ TOOLS = [
     {"type":"function","function":{"name":"vector_set_texture","description":"Set captured Texture profile.","parameters":{"type":"object","properties":{"texture":{"type":"string","enum":["Smoothest","Smooth","Normal","Rough","Roughest"]}},"required":["texture"]}}},
     {"type":"function","function":{"name":"vector_set_primary_spatial","description":"Set top behaviour: moving focus or depth spread.","parameters":{"type":"object","properties":{"primary_spatial":{"type":"string","enum":["top_moving_focus","top_depth_spread"]}},"required":["primary_spatial"]}}},
     {"type":"function","function":{"name":"vector_set_variation","description":"Set captured Variation profile.","parameters":{"type":"object","properties":{"variation":{"type":"string","enum":["Still","Subtle","Normal","Lively","Wild"]}},"required":["variation"]}}},
+    {"type":"function","function":{"name":"vector_set_symphony_mix","description":"Set Symphony Mix profile.","parameters":{"type":"object","properties":{"symphony_mix":{"type":"string","enum":["Balanced Classic","Contrary Motion","Call & Response","Anchored Groove"]}},"required":["symphony_mix"]}}},
     {"type":"function","function":{"name":"vector_set_top_focus","description":"Set anatomical top Spatial Focus. E1 glans, E2 shaft, E3 lower shaft, E4 root.","parameters":{"type":"object","properties":{"top_focus":{"type":"string","enum":["Glans Focus","Shaft Focus","Lower Shaft Focus","Root Focus","Top Sweep","Top Full"]}},"required":["top_focus"]}}},
     {"type":"function","function":{"name":"vector_set_bottom_focus","description":"Set bottom Spatial Focus. A prostate, B anus, C perineum/testicles.","parameters":{"type":"object","properties":{"bottom_focus":{"type":"string","enum":["Prostate Focus","Anal Focus","Perineum Focus","Bottom Sweep","Bottom Full"]}},"required":["bottom_focus"]}}},
     {"type":"function","function":{"name":"vector_top_spatial_gain","description":"Increase/decrease/restore operator-bounded top intensity while preserving focus.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["increase","decrease","restore"]}},"required":["action"]}}},
     {"type":"function","function":{"name":"vector_bottom_spatial_gain","description":"Increase/decrease/restore operator-bounded bottom intensity while preserving focus.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["increase","decrease","restore"]}},"required":["action"]}}},
     {"type":"function","function":{"name":"vector_adjust_stroke_range","description":"Adjust only the deterministic stroke range while preserving the current position bias. Use narrower/wider for relative changes; restore returns stroke range to authored 1.0 without changing position bias.","parameters":{"type":"object","properties":{"action":{"type":"string","enum":["narrower","wider","restore"]}},"required":["action"]}}},
     {"type":"function","function":{"name":"vector_set_targeting","description":"Apply a bounded deterministic targeted-stroke preset. base_prostate concentrates primary motion toward E4/root/base and secondary motion toward A/prostate. glans_perineum shifts the opposite way. broad/focused/tight progressively compress stroke range while increasing position bias. Use authored to restore the unmodified authored stroke path.","parameters":{"type":"object","properties":{"preset":{"type":"string","enum":["authored","base_prostate_broad","base_prostate_focused","base_prostate_tight","glans_perineum_broad","glans_perineum_focused","glans_perineum_tight"]}},"required":["preset"]}}},
-    {"type":"function","function":{"name":"vector_tempo_window","description":"Temporarily time-warp the authored funscript at 0.5x for relief/contrast or 2x for challenge, then automatically restore authored tempo. Choose only 10,15,30,60,90,120 seconds. When current authored energy is challenging/testing, 2x is limited by Vector to 10-15 seconds; relaxing/moderate sections may sensibly use 30-60 seconds.","parameters":{"type":"object","properties":{"scale":{"type":"number","enum":[0.5,2.0]},"duration_seconds":{"type":"integer","enum":[10,15,30,60,90,120]}},"required":["scale","duration_seconds"]}}},
+    {"type":"function","function":{"name":"vector_tempo_window","description":"Use 0.5x for temporary slower authored tempo or 2x for faster, then automatically restore. Use 1x to restore authored tempo only, preserving stroke targeting and other modifiers; duration is ignored at 1x. Choose only 10,15,30,60,90,120 seconds. When current authored energy is challenging/testing, 2x is limited by Vector to 10-15 seconds; relaxing/moderate sections may sensibly use 30-60 seconds.","parameters":{"type":"object","properties":{"scale":{"type":"number","enum":[0.5,1.0,2.0]},"duration_seconds":{"type":"integer","enum":[10,15,30,60,90,120]}},"required":["scale","duration_seconds"]}}},
     {"type":"function","function":{"name":"vector_restore_modifiers","description":"Restore authored stroke targeting and authored 1x tempo, removing temporary deterministic modifiers.","parameters":{"type":"object","properties":{}}}},
     {"type":"function","function":{"name":"vector_trigger_event","description":"Trigger one temporary Vector-owned custom-event recipe. Vector must have curated Director events enabled and enforces the recipe catalogue and duration bounds. Use this only for a requested or authorised change; describe the qualitative event naturally after success.","parameters":{"type":"object","properties":{"event":{"type":"string","enum":["mcb_tease","mcb_throb","mcb_calm","mcb_intensity_build","mcb_release","clutch_tranquil","clutch_pulse_wobble","pulse_freq_shift","pulse_width_shift","volume_shift"]},"duration_seconds":{"type":"number","minimum":2,"maximum":30}},"required":["event"]}}},
     {"type":"function","function":{"name":"vector_cancel_events","description":"Cancel all currently active temporary custom events and return immediately to the underlying Vector signal.","parameters":{"type":"object","properties":{}}}},
@@ -1126,7 +1206,7 @@ def _tool_subset(*names: str) -> List[Dict[str, Any]]:
 def is_signal_lab_intent(text: str) -> bool:
     normalised = re.sub(r"[^a-z0-9.]+", " ", str(text or "").lower())
     return bool(re.search(
-        r"\b(?:signal lab|signal director|stairway|moaner|left lane|right lane|other lane|both lanes|both electrodes|"
+        r"\b(?:signal lab|signal directorleft lane|right lane|other lane|both lanes|both electrodes|"
         r"carrier|am depth|am rate|secondary vibration|fm movement|offline signal|rougher signal|smoother signal|"
         r"single slow wave|slow wave|gentler|softer|milder|less intense|stronger signal|weaker signal|pull (?:it|both) down)\b",
         normalised,
@@ -1185,7 +1265,10 @@ def asks_for_raw_signal_telemetry(text: str) -> bool:
 def direct_signal_heart_tempo_action(text: str) -> Optional[Tuple[str, Dict[str, Any]]]:
     """Recognise only explicit heart-tempo commands; sensation reports remain conversation."""
     t = norm_words(text)
-    if not t or not re.search(r"\b(?:heart|heartbeat|heart rate|bpm|pulse)\b", t):
+    # "Pulse" is also an ordinary Signal Lab vibration description. Requiring
+    # explicit heart/BPM wording prevents a proposal such as "a faster pulse on
+    # the left" from being misrouted to the heart-tempo controller.
+    if not t or not re.search(r"\b(?:heart|heartbeat|heart rate|bpm)\b", t):
         return None
     if not re.search(
         r"\b(?:please|set|change|switch|use|apply|match|sync|lock|enable|disable|turn|stop|remove|"
@@ -1220,7 +1303,7 @@ def asks_what_changed_in_signal(text: str) -> bool:
     raw = str(text or "")
     return bool(re.search(
         r"\b(?:what(?:'|’)s|what is|what has|what(?:'|’)ve|what have)\s+(?:just\s+)?changed\b|"
-        r"\bhow (?:is|has) (?:the )?(?:signal|stairway|moaner|left lane|right lane)\s+(?:changed|different)\b",
+        r"\bhow (?:is|has) (?:the )?(?:signalleft lane|right lane)\s+(?:changed|different)\b",
         raw,
         re.I,
     ))
@@ -1236,6 +1319,24 @@ def extract_signal_lab_args(text: str) -> Dict[str, Any]:
     queue_items = [root]
     while queue_items:
         candidate = queue_items.pop(0)
+        # Small local models sometimes preserve the controller's readback names
+        # (left_signal/right_signal or left_semantic/right_semantic) even though
+        # the command schema uses left/right. The lane payload is otherwise
+        # identical, so normalise only these unambiguous aliases before validation.
+        if isinstance(candidate, dict):
+            normalized = dict(candidate)
+            if "left" not in normalized:
+                for alias in ("left_signal", "left_semantic"):
+                    if isinstance(normalized.get(alias), dict):
+                        normalized["left"] = normalized[alias]
+                        break
+            if "right" not in normalized:
+                for alias in ("right_signal", "right_semantic"):
+                    if isinstance(normalized.get(alias), dict):
+                        normalized["right"] = normalized[alias]
+                        break
+            if signal_lab_apply_args_complete(normalized):
+                return normalized
         if signal_lab_apply_args_complete(candidate):
             return candidate
         if isinstance(candidate, dict):
@@ -1286,7 +1387,7 @@ def preserve_unrequested_signal_dimensions(design: Dict[str, Any], snapshot: Dic
     allowed = set()
     if re.search(r"\b(?:intensity|volume|stronger|weaker|louder|quieter)\b", text, re.I):
         allowed.add("intensity")
-    if re.search(r"\b(?:texture|smooth|rough)\w*\b", text, re.I):
+    if re.search(r"\b(?:texture|smooth|rough|carrier|frequency)\w*\b", text, re.I):
         allowed.add("texture")
     if re.search(r"\b(?:tap|pulse|vibration)\w*\b", text, re.I):
         allowed.update(("vibration_rate", "vibration_depth"))
@@ -1307,6 +1408,48 @@ def preserve_unrequested_signal_dimensions(design: Dict[str, Any], snapshot: Dic
     return merged
 
 
+def enforce_requested_signal_change(design: Dict[str, Any], snapshot: Dict[str, Any],
+                                    request: str) -> Dict[str, Any]:
+    """Ensure an explicit carrier/texture request produces a real bounded change."""
+    text = str(request or "")
+    if not re.search(r"\b(?:texture|smooth|rough|carrier|frequency)\w*\b", text, re.I):
+        return design
+    current = (snapshot or {}).get("last_command") or {}
+    if not current:
+        return design
+    target_lanes = {"left", "right"}
+    if re.search(r"\bleft\b", text, re.I) and not re.search(r"\b(?:both|right)\b", text, re.I):
+        target_lanes = {"left"}
+    elif re.search(r"\bright\b", text, re.I) and not re.search(r"\b(?:both|left)\b", text, re.I):
+        target_lanes = {"right"}
+    higher = bool(re.search(r"\b(?:higher|raise|increase|up|smoother|smooth)\w*\b", text, re.I))
+    lower = bool(re.search(r"\b(?:lower|reduce|decrease|down|rougher|rough)\w*\b", text, re.I))
+    adjusted = json.loads(json.dumps(design))
+    changed = False
+    for lane_name in target_lanes:
+        baseline = (current.get(f"{lane_name}_semantic") or {})
+        if "texture" not in baseline:
+            continue
+        old = min(100.0, max(0.0, float(baseline.get("texture") or 0.0)))
+        lane = dict(adjusted.get(lane_name) or {})
+        proposed = min(100.0, max(0.0, float(lane.get("texture", old))))
+        wrong_direction = (higher and proposed <= old) or (lower and proposed >= old)
+        if abs(proposed - old) <= 0.001 or wrong_direction:
+            if lower:
+                proposed = max(0.0, old - 20.0)
+            elif higher:
+                proposed = min(100.0, old + 20.0)
+            else:
+                proposed = old - 20.0 if old >= 90.0 else old + 20.0
+            lane["texture"] = proposed
+            adjusted[lane_name] = lane
+            changed = changed or abs(proposed - old) > 0.001
+    if changed:
+        adjusted["reason"] = str(adjusted.get("reason") or "Signal Lab carrier change") + \
+            "; explicit carrier/texture request corrected to a non-noop change"
+    return adjusted
+
+
 def _signal_semantic_baseline(snapshot: Dict[str, Any], lane_name: str) -> Dict[str, float]:
     """Recover semantic controls from the last command or invert current live telemetry."""
     last = (snapshot or {}).get("last_command") or {}
@@ -1322,7 +1465,7 @@ def _signal_semantic_baseline(snapshot: Dict[str, Any], lane_name: str) -> Dict[
             return 0.0
         return min(100.0, max(0.0, (float(value or low) - low) * 100.0 / (high - low)))
     fmin, fmax = float(preset.get("frequency_min_hz") or 600), float(preset.get("frequency_max_hz") or 1200)
-    vmin, vmax = float(preset.get("volume_min") or 40), float(preset.get("volume_max") or 100)
+    vmin, vmax = float(preset.get("volume_min", 40)), float(preset.get("volume_max", 100))
     amin, amax = float(preset.get("am_rate_min_hz") or .2), float(preset.get("am_rate_max_hz") or 5)
     admin, admax = float(preset.get("am_depth_min_percent") or 4), float(preset.get("am_depth_max_percent") or 12)
     smin, smax = float(preset.get("secondary_am_rate_min_hz") or .05), float(preset.get("secondary_am_rate_max_hz") or 2)
@@ -1348,7 +1491,7 @@ def bound_signal_lab_step(design: Dict[str, Any], snapshot: Dict[str, Any]) -> D
     """Apply controller-owned delta and modulation-complexity limits to one decision."""
     bounded = json.loads(json.dumps(design))
     preset = (snapshot or {}).get("active_preset") or {}
-    vmin, vmax = float(preset.get("volume_min") or 40), float(preset.get("volume_max") or 100)
+    vmin, vmax = float(preset.get("volume_min", 40)), float(preset.get("volume_max", 100))
     baselines = {lane: _signal_semantic_baseline(snapshot, lane) for lane in ("left", "right")}
     live = (snapshot or {}).get("live") or {}
     families = {
@@ -1370,9 +1513,11 @@ def bound_signal_lab_step(design: Dict[str, Any], snapshot: Dict[str, Any]) -> D
         current = baselines[lane]
         current_volume = float((live.get(f"{lane}_signal") or {}).get("volume") or
                                (vmin + (vmax - vmin) * current["intensity"] / 100.0))
+        current_volume = min(vmax, max(vmin, current_volume))
         desired_volume = vmin + (vmax - vmin) * float(requested.get("intensity", current["intensity"])) / 100.0
         desired_volume = min(vmax, max(vmin, desired_volume))
         limited_volume = min(current_volume * 1.10, max(current_volume * 0.90, desired_volume))
+        limited_volume = min(vmax, max(vmin, limited_volume))
         requested["intensity"] = 0.0 if vmax <= vmin else (limited_volume - vmin) * 100.0 / (vmax - vmin)
         limited = limited or abs(limited_volume - desired_volume) > 0.001
         for key in ("texture", "vibration_rate", "vibration_depth", "secondary_rate", "secondary_depth", "modulation"):
@@ -1392,8 +1537,10 @@ def bound_signal_lab_step(design: Dict[str, Any], snapshot: Dict[str, Any]) -> D
     return bounded
 
 
-def signal_lab_preset_start_args(snapshot: Dict[str, Any]) -> Dict[str, Any]:
-    """Project both lanes into the active preset and apply its declared start point."""
+def signal_lab_preset_start_args(snapshot: Dict[str, Any],
+                                 reference_opening: Optional[Dict[str, Dict[str, Any]]] = None,
+                                 reference_name: str = "") -> Dict[str, Any]:
+    """Project a reference-inspired opening into the active preset's safe envelope."""
     preset = (snapshot or {}).get("active_preset") or {}
 
     def position(value: Any, low: Any, high: Any, fallback: float) -> float:
@@ -1412,11 +1559,35 @@ def signal_lab_preset_start_args(snapshot: Dict[str, Any]) -> Dict[str, Any]:
         preset.get("frequency_max_hz"), 50.0)
     lanes = {}
     for lane in ("left", "right"):
-        # Inversion clamps every existing physical dimension to semantic 0-100,
-        # while the two explicit preset start fields replace carrier and volume.
-        semantic = _signal_semantic_baseline(snapshot, lane)
+        opening = (reference_opening or {}).get(lane) or {}
+        if opening:
+            carrier = float(opening.get("freq") or preset.get("frequency_start_hz") or 700.0)
+            fm_depth = float(opening.get("fmDepth") or 0.0)
+            fm_percent = 100.0 * fm_depth / carrier if carrier > 0.0 else 0.0
+            semantic = {
+                "intensity": start_intensity,
+                "texture": position(opening.get("freq"), preset.get("frequency_min_hz"),
+                                    preset.get("frequency_max_hz"), start_texture),
+                "vibration_rate": position(opening.get("amFreq"), preset.get("am_rate_min_hz"),
+                                           preset.get("am_rate_max_hz"), 0.0),
+                "vibration_depth": position(opening.get("amDepth"), preset.get("am_depth_min_percent"),
+                                            preset.get("am_depth_max_percent"), 0.0),
+                "secondary_rate": position(opening.get("secondaryAmFreq"),
+                                           preset.get("secondary_am_rate_min_hz"),
+                                           preset.get("secondary_am_rate_max_hz"), 0.0),
+                "secondary_depth": position(opening.get("secondaryAmDepth"),
+                                            preset.get("secondary_am_depth_min_percent"),
+                                            preset.get("secondary_am_depth_max_percent"), 0.0),
+                "modulation": 0.0 if fm_depth <= 0.0 else position(
+                    fm_percent, preset.get("fm_depth_min_percent"),
+                    preset.get("fm_depth_max_percent"), 0.0),
+            }
+        else:
+            # Inversion clamps every existing physical dimension to semantic 0-100,
+            # while explicit preset start values provide a safe fallback.
+            semantic = _signal_semantic_baseline(snapshot, lane)
+            semantic["texture"] = start_texture
         semantic["intensity"] = start_intensity
-        semantic["texture"] = start_texture
         lanes[lane] = semantic
     try:
         transition = float(preset.get("transition_min_seconds") or 5.0)
@@ -1425,8 +1596,50 @@ def signal_lab_preset_start_args(snapshot: Dict[str, Any]) -> Dict[str, Any]:
     return {
         **lanes,
         "transition_seconds": transition,
-        "reason": f"Establish operator preset baseline: {preset.get('name') or 'active preset'}",
+        "reason": (
+            f"Establish reference-inspired opening from {reference_name} inside operator preset: "
+            f"{preset.get('name') or 'active preset'}"
+            if reference_name else
+            f"Establish operator preset baseline: {preset.get('name') or 'active preset'}"
+        ),
     }
+
+
+def signal_lab_varied_start_args(snapshot: Dict[str, Any], reference_root: Any) -> Dict[str, Any]:
+    """Choose a usable JSON opening, avoiding the current/recent session when possible."""
+    try:
+        paths = sorted(Path(str(reference_root)).rglob("*.json"), key=lambda path: path.name.casefold())
+    except Exception:
+        paths = []
+    if not paths:
+        return signal_lab_preset_start_args(snapshot)
+
+    excluded = {str(((snapshot or {}).get("live") or {}).get("session") or "").casefold()}
+    prior_reason = str(((snapshot or {}).get("last_command") or {}).get("reason") or "")
+    prior_match = re.search(r"reference-inspired opening from (.+?) inside operator preset", prior_reason, re.I)
+    if prior_match:
+        excluded.add(prior_match.group(1).strip().casefold())
+    candidates = [path for path in paths if path.stem.casefold() not in excluded] or paths
+    random.SystemRandom().shuffle(candidates)
+    for path in candidates:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8-sig"))
+            opening = {}
+            for lane in ("left", "right"):
+                events = payload.get(lane) or []
+                message = next(
+                    (dict(item.get("message") or {}) for item in events
+                     if isinstance(item, dict) and isinstance(item.get("message"), dict)
+                     and item.get("message", {}).get("active", True)),
+                    None,
+                )
+                if not message:
+                    raise ValueError(f"no active {lane} opening")
+                opening[lane] = message
+            return signal_lab_preset_start_args(snapshot, opening, path.stem)
+        except Exception as exc:
+            log(f"SIGNAL STARTUP skipped reference {path.name}: {exc}")
+    return signal_lab_preset_start_args(snapshot)
 
 
 def deterministic_signal_relief(snapshot: Dict[str, Any], request: str) -> Dict[str, Any]:
@@ -1475,6 +1688,10 @@ def select_tools_for_turn(text: str, pending_proposal: str = "") -> List[Dict[st
     Ordinary conversation intentionally receives no tools.  For an approval such as
     "let's do that", the pending proactive proposal supplies the missing intent.
     """
+    # Presence questions are conversation, even when a proposal is pending.
+    presence = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+    if re.fullmatch(r"(?:natasha |gwendolyn )?(?:are you (?:still )?there|you still there|can you hear me|are you listening)", presence):
+        return []
     raw = f"{pending_proposal} {text}".strip().lower()
     t = re.sub(r"[^a-z0-9.]+", " ", raw)
 
@@ -1497,8 +1714,10 @@ def select_tools_for_turn(text: str, pending_proposal: str = "") -> List[Dict[st
         add("vector_adjust_stroke_range", "vector_set_targeting", "vector_restore_modifiers")
     if re.search(r"\b(?:texture|smooth|rough)\w*\b", t):
         add("vector_set_texture")
-    if re.search(r"\b(?:variation|variety|still|subtle|lively|wild)\b", t):
+    if re.search(r"\b(?:variation|variety|subtle|lively|wild)\b", t):
         add("vector_set_variation", "vector_set_rolling_variety")
+    if re.search(r"\b(?:symphony(?:\s+mix)?|mix\s+(?:profile|preset|mode)|balanced classic|contrary motion|call (?:and )?response|call response|anchored groove)\b", t):
+        add("vector_set_symphony_mix")
     if re.search(r"\b(?:moving focus|depth spread|spatial|spread)\b", t):
         add("vector_set_primary_spatial")
     if re.search(r"\b(?:glans|shaft|root|top|upper)\b", t):
@@ -1544,17 +1763,29 @@ class VoiceJob:
     done: Optional[threading.Event] = None
     opening: bool = False
     announcement_receipt: int = 0
+    post_signal_action: Optional[Dict[str, Any]] = None
 
 
-class GwendolynCore:
+from autonomous_modulation import AutonomousModulationMixin, VECTOR_ACTIONS
+
+
+from continuity_integration import ContinuityMixin
+from narrative_cues import CueList, build_tab as build_cue_tab
+from adaptive_variety import suggestion as adaptation_suggestion, record as record_adaptation
+
+
+class GwendolynCore(AutonomousModulationMixin, ContinuityMixin):
     def __init__(self, config: Dict[str, Any], ui_queue: queue.Queue):
         self.cfg = config
+        self.session_status = SessionStatus(os.environ.get("GWENDOLYN_SESSION_STATUS"))
+        self.cues = CueList(ROOT / "gwendolyn_narrative_cues.json")
         self.ui = ui_queue
         self.profile = load_profile()
         self.private_lexicon = load_private_lexicon()
         self.memory = load_memory()
         self.memory_lock = threading.Lock()
         self.memory_session_id = time.strftime("%Y%m%d-%H%M%S")
+        self.init_continuity(ROOT / "gwendolyn_continuity.json")
         self.session_journal_started_monotonic = time.monotonic()
         self.session_journal_started_local = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         self.session_journal_lock = threading.Lock()
@@ -1632,6 +1863,11 @@ class GwendolynCore:
         self.conducted_decision_count = 0
         self.conducted_start_pending = False
         self.conducted_consent_pending = False
+        self.conducted_consent_requested_at = 0.0
+        self.conducted_default_start_disabled = False
+        self.conducted_default_start_inflight = False
+        self.conducted_default_last_check_at = 0.0
+        self.conducted_default_wait_logged = False
         self.conducted_final_wave_announced = False
         self.conducted_narrative_anchor = ""
         # Every user turn advances this revision. Autonomous Signal Lab work
@@ -1706,6 +1942,8 @@ class GwendolynCore:
         # Restim perception is shared by Vector and Signal Lab.  It is strictly
         # observational: the bridge never writes to Restim or either controller.
         self.restim_sensors = RestimSensorBridge()
+        self.civet_sensor = CivetSensorBridge(
+            lambda: (self.signal_lab_get if SESSION_MODE == "signal_lab" else self.vector_get)("/v1/state", timeout=1.0))
         log(f"RESTIM SENSOR perception started read-only IMU + AS5311 mode={SESSION_MODE}")
 
     def start_heart_tempo_listener(self) -> None:
@@ -1846,12 +2084,62 @@ class GwendolynCore:
         self._emit_local_turn(text, reply, timings, "VECTOR-HEART")
         return True
 
+    def _handle_signal_lab_heart_query(self, text: str, timings: Timings) -> bool:
+        """Answer heart-feed status questions from Signal Lab's authoritative state."""
+        if SESSION_MODE != "signal_lab":
+            return False
+        if not re.search(r"\b(?:heart(?:\s*rate)?|heartbeat|bpm)\b", text, re.I):
+            return False
+        status_question = bool(re.search(
+            r"\b(?:are|can|could|do)\s+you\s+(?:see|read|receive|detect|monitor|have|got|know)\b"
+            r"|\bwhat(?:'s|\s+is)\s+(?:my\s+)?(?:heart\s*rate|heartbeat|bpm)\b"
+            r"|\bhopefully\b.{0,60}\b(?:see(?:ing)?|read(?:ing)?|receiv(?:e|ing)|get(?:ting)?)\b"
+            r"|\b(?:see(?:ing)?|read(?:ing)?|receiv(?:e|ing)|get(?:ting)?)\s+my\s+"
+            r"(?:heart(?:\s*rate)?|heartbeat)\b",
+            text, re.I,
+        ))
+        if not status_question:
+            return False
+        # Leave requests to change a lane's heart-tempo control on the action path.
+        if re.search(r"\b(?:match|sync|lock|apply|set|change|use|follow)\b", text, re.I):
+            return False
+
+        try:
+            state = self.signal_lab_get("/v1/state", timeout=1.5) or {}
+        except Exception as exc:
+            log(f"SIGNAL HEART state read failed: {exc}")
+            state = {}
+        heart = state.get("heart_tempo") or {}
+        control = state.get("heart_tempo_control") or {}
+        bpm = heart.get("bpm")
+        fresh = bool(heart.get("fresh") and isinstance(bpm, (int, float)))
+        if fresh:
+            reply = f"Yes. Signal Lab is receiving a fresh heart-rate reading of about {float(bpm):.0f} BPM"
+            confidence = heart.get("confidence")
+            if isinstance(confidence, (int, float)):
+                confidence_percent = float(confidence) * 100.0 if 0.0 <= float(confidence) <= 1.0 else float(confidence)
+                reply += f" at {confidence_percent:.0f}% confidence"
+            reply += "."
+            if control.get("active"):
+                target = str(control.get("target") or "selected").lower()
+                reply += f" The {target} lane is currently following it."
+            else:
+                reply += " Neither lane is currently following it."
+        elif heart.get("available"):
+            reply = "I can see the heart-rate feed, but its latest reading is stale, so I cannot report it as current."
+        else:
+            reply = "No fresh heart-rate reading is reaching Signal Lab at the moment."
+        self._emit_local_turn(text, reply, timings, "SIGNAL-HEART")
+        return True
+
     def close_heart_tempo_listener(self) -> None:
         if self.heart_tempo_server is not None:
             try: self.heart_tempo_server.shutdown()
             except Exception: pass
         if getattr(self, "restim_sensors", None) is not None:
             self.restim_sensors.close()
+        if getattr(self, "civet_sensor", None) is not None:
+            self.civet_sensor.close()
 
     def restim_sensor_snapshot(self) -> Dict[str, Any]:
         if self.restim_sensors is None:
@@ -1906,6 +2194,7 @@ class GwendolynCore:
         with self.voice_generation_lock:
             self.voice_generation += 1
             generation = self.voice_generation
+        self.session_status.count("interruptions")
         self.stop_audio.set()
         dropped = []
         while True:
@@ -1923,7 +2212,8 @@ class GwendolynCore:
             log(f"VOICE QUEUE invalidated generation={generation} reason={reason} dropped=[]")
 
     def enqueue_voice(self, text: str, timings: Timings, voice_id: Optional[str] = None,
-                      wait: bool = False, opening: bool = False) -> str:
+                      wait: bool = False, opening: bool = False,
+                      post_signal_action: Optional[Dict[str, Any]] = None) -> str:
         voice_id = voice_id or self.next_voice_tx("VOICE")
         original_text = str(text or "").strip()
         text = self._sanitize_model_text(original_text)
@@ -1944,6 +2234,7 @@ class GwendolynCore:
             done=done,
             opening=opening,
             announcement_receipt=self.conductor.receipt(text),
+            post_signal_action=dict(post_signal_action) if post_signal_action else None,
         )
 
         # Latest-reply-wins for the single pending slot.
@@ -1974,7 +2265,10 @@ class GwendolynCore:
                     log(f"VOICE {job.voice_id} STALE BEFORE TTS generation={job.generation} current={current}")
                     continue
                 log(f"VOICE QUEUE start {job.voice_id} generation={job.generation}")
-                self._speak_now(job.text, job.timings, job.voice_id, job.generation, job.announcement_receipt)
+                self._speak_now(
+                    job.text, job.timings, job.voice_id, job.generation,
+                    job.announcement_receipt, job.post_signal_action,
+                )
             except Exception:
                 log("VOICE WORKER ERROR\n" + traceback.format_exc())
             finally:
@@ -2054,7 +2348,17 @@ class GwendolynCore:
             base = build_optimized_27b_prompt(effective, self.private_lexicon)
         else:
             base = build_system_prompt(effective, self.private_lexicon)
-        return base + self.personality_operating_context() + self.memory_prompt_context()
+        pressure_context = (
+            "\nCIVET PRESSURE CONTROL: Signal Lab and Vector may expose pressure_control telemetry. "
+            "This is an operator-owned final-output volume multiplier, independent of your requested "
+            "signal levels. Above B it reduces volume; it holds until pressure falls to A. "
+            "Never compensate for its attenuation by raising signal levels, and do not change its "
+            "thresholds or enabled state. A fault holds output at zero until the operator resets it. "
+            "Do not promise that a resume command bypasses this hold. Distinguish requested levels "
+            "from the applied pressure multiplier when discussing output. Pressure is not a measure "
+            "of sensation, enjoyment or consent."
+        )
+        return base + self.personality_operating_context() + self.memory_prompt_context() + self.continuity_prompt_context() + pressure_context + "\nCURRENT SPOKEN LENGTH PREFERENCE (overrides earlier brevity preferences): " + verbosity_instruction(effective)
 
     def personality_operating_context(self) -> str:
         if not bool(self.cfg.get("director_personality_profile", True)):
@@ -2074,7 +2378,7 @@ Language and presence: {policy.get('language','')}
 Planning habits: {policy.get('planning','')}
 Interpretation of memory: {policy.get('memory','')}
 Anti-caricature guard: {policy.get('anti_caricature','')}
-This personality governs selection, pacing and interpretation—not Vector truth, approval, execution or safety boundaries. Do not describe this profile to the user unless they ask.
+This personality governs selection, pacing and interpretation—not Vector truth, approval, execution or safety boundaries. Do not describe this profile to the user unless he asks.
 """
 
     def memory_prompt_context(self) -> str:
@@ -2138,7 +2442,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
 
     def _memory_theme_description(self) -> str:
         recent = " ".join(str(item.get("content") or "") for item in self.history[-2:] if isinstance(item, dict)).lower()
-        themes = [term for term in ("lingerie", "stockings", "high heels", "control", "teasing", "slow rhythm", "relentless", "user-defined sensation") if term in recent]
+        themes = [term for term in ("control", "teasing", "slow rhythm", "relentless") if term in recent]
         return ", ".join(themes[:4]) or "no distinct narrative theme"
 
     def _save_memory_and_refresh(self) -> None:
@@ -2148,6 +2452,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
 
     def remember_explicitly(self, preference: str, scope: str = "shared") -> Dict[str, Any]:
         text = re.sub(r"\s+", " ", preference or "").strip(" .")
+        self.continuity_explicit(text)
         item = {
             "id": self._memory_id(), "text": text, "scope": scope,
             "status": "learned", "confidence": 0.98, "source": "explicit",
@@ -2164,7 +2469,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
         """Store contextual evidence; promote only after recurrence across three sessions."""
         if not bool(self.cfg.get("persistent_memory_enabled", True)):
             return
-        positive = self._looks_like_positive_feedback(user_text)
+        positive = (self._looks_like_positive_feedback(user_text)
+                    or self._is_standalone_change_praise(user_text))
         negative = bool(re.search(r"\b(?:i don(?:'|’)t like|i dislike|i hate|that feels bad|not enjoyable|don(?:'|’)t do that again)\b", user_text or "", re.I))
         if not positive and not negative:
             return
@@ -2194,7 +2500,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 existing = next((x for x in self.memory.get("preferences", []) if x.get("evidence_signature") == signature), None)
                 if existing is None:
                     self.memory.setdefault("preferences", []).append({
-                        "id": self._memory_id(), "text": f"the user repeatedly responds positively when {state}; associated theme: {theme}.",
+                        "id": self._memory_id(), "text": f"The user repeatedly responds positively when {state}; associated theme: {theme}.",
                         "scope": self.director_voice_key(), "status": "learned", "confidence": 0.82,
                         "source": "repeated_evidence", "evidence_signature": signature,
                         "evidence_count": match["mentions"], "sessions": list(match["sessions"]),
@@ -2206,13 +2512,16 @@ This personality governs selection, pacing and interpretation—not Vector truth
         log(f"MEMORY evidence recorded polarity={polarity} sessions={len(match['sessions'])} state={state!r} theme={theme!r}")
 
     def memory_rows(self) -> List[Dict[str, Any]]:
-        rows = list(self.memory.get("preferences", []))
+        continuity_rows = self.continuity_rows()
+        duplicates = {str(x.get("text", "")).strip().casefold() for x in continuity_rows if x.get("kind") != "session"}
+        rows = [x for x in self.memory.get("preferences", []) if str(x.get("text", "")).strip().casefold() not in duplicates]
         for item in self.memory.get("evidence", []):
             rows.append({
                 "id": item.get("id"), "status": "evidence", "scope": item.get("scope", "shared"),
                 "confidence": min(0.70, 0.20 + 0.15 * len(item.get("sessions") or [])),
                 "text": f"{item.get('polarity','')} · {item.get('state','')} · {item.get('theme','')}",
             })
+        rows.extend(continuity_rows)
         return rows
 
     def set_memory_status(self, memory_id: str, status: str) -> bool:
@@ -2226,12 +2535,14 @@ This personality governs selection, pacing and interpretation—not Vector truth
         return False
 
     def pin_memory(self, memory_id: str) -> bool:
+        if memory_id.startswith("ctx-"):
+            return self.continuity_pin(memory_id)
         if self.set_memory_status(memory_id, "pinned"):
             return True
         evidence = next((x for x in self.memory.get("evidence", []) if x.get("id") == memory_id), None)
         if evidence is None:
             return False
-        text = f"the user responds positively when {evidence.get('state','')}; associated theme: {evidence.get('theme','')}."
+        text = f"The user responds positively when {evidence.get('state','')}; associated theme: {evidence.get('theme','')}."
         item = self.remember_explicitly(text, str(evidence.get("scope") or "shared"))
         item["status"] = "pinned"
         self.forget_memory(memory_id)
@@ -2239,6 +2550,13 @@ This personality governs selection, pacing and interpretation—not Vector truth
         return True
 
     def forget_memory(self, memory_id: str) -> bool:
+        if memory_id.startswith("ctx-"):
+            return self.continuity_forget(memory_id)
+        previous = next((x for x in self.memory.get("preferences", []) if x.get("id") == memory_id), None)
+        if previous and getattr(self, "continuity", None):
+            for entry in self.continuity.rows():
+                if str(entry.get("text", "")).strip().casefold() == str(previous.get("text", "")).strip().casefold():
+                    self.continuity.forget(entry["id"])
         with self.memory_lock:
             before = len(self.memory.get("preferences", [])) + len(self.memory.get("evidence", []))
             self.memory["preferences"] = [x for x in self.memory.get("preferences", []) if x.get("id") != memory_id]
@@ -2276,16 +2594,15 @@ This personality governs selection, pacing and interpretation—not Vector truth
         if key not in DIRECTOR_VOICES:
             return False, f"Unknown Director voice: {key}"
         selected = DIRECTOR_VOICES[key]
-        reference_text = str(selected.get("reference") or "").strip()
-        reference = ROOT / reference_text
-        if reference_text and not reference.exists():
+        reference = ROOT / selected["reference"]
+        if not reference.exists():
             return False, f"Voice reference is missing: {reference}"
         self.invalidate_voice("Director voice change")
         self.close_output_stream()
         self.cfg["director_voice"] = key
         chatterbox = (self.cfg.get("tts_backends") or {}).get("chatterbox")
-        if isinstance(chatterbox, dict) and reference_text:
-            chatterbox["voice"] = reference_text
+        if isinstance(chatterbox, dict):
+            chatterbox["voice"] = selected["reference"]
         save_config(self.cfg)
         self.tts = TTSAdapter(self.cfg, self.session)
         self.system_prompt = self.build_effective_system_prompt()
@@ -2321,6 +2638,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 pass
 
     def emit(self, kind: str, data: Any = None) -> None:
+        if kind in {"state", "latency"}:
+            self.session_status.observe(kind, data)
         if kind in {"user", "assistant", "state"} and hasattr(self, "session_journal"):
             self._journal_event(kind, {"content": str(data)})
         self.ui.put((kind, data))
@@ -2682,7 +3001,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             return
         preset = (snapshot or {}).get("active_preset") or {}
         live = (snapshot or {}).get("live") or {}
-        vmin, vmax = float(preset.get("volume_min") or 40), float(preset.get("volume_max") or 100)
+        vmin, vmax = float(preset.get("volume_min", 40)), float(preset.get("volume_max", 100))
         for lane_name, lane in (("left", left), ("right", right)):
             current_volume = float((live.get(f"{lane_name}_signal") or {}).get("volume") or vmin)
             target_volume = max(vmin, current_volume * 0.90)
@@ -2719,6 +3038,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
         return r.json()
 
     def vector_post(self, path: str, payload: Dict[str, Any], timeout=3.0) -> Dict[str, Any]:
+        require_path(self.profile, path)
         r = self.session.post(self.cfg["vector_base"] + path, json=payload, timeout=timeout)
         r.raise_for_status()
         try: return r.json()
@@ -2780,6 +3100,28 @@ This personality governs selection, pacing and interpretation—not Vector truth
         return {"ok": True, "action": name, "args": dict(args)}
 
     def _execute_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        if getattr(self, "modulation_pending", False):
+            if name in {"vector_stop", "vector_neutral", "signal_lab_neutral"}:
+                self.modulation_pending = False
+            elif name not in {"vector_get_state", "signal_lab_get_state"}:
+                return {"ok": False, "error": "Modulation is waiting for source playback; source replacement is disabled."}
+        if getattr(self, "modulation_active", False) or getattr(self, "modulation_pending", False):
+            if name in {"vector_stop", "vector_neutral", "signal_lab_neutral"}:
+                self.modulation_held = True
+                self.modulation_revision += 1
+            elif name not in VECTOR_ACTIONS and name not in {"vector_get_state", "signal_lab_get_state"}:
+                return {"ok": False, "error": "Autonomous modulation preserves source movement; end modulation before using other controls."}
+            elif name in VECTOR_ACTIONS:
+                key = {"vector_set_texture": "texture", "vector_set_preset": "preset",
+                       "vector_top_spatial_gain": "top", "vector_bottom_spatial_gain": "bottom"}[name]
+                self.modulation_changed.add(key)
+                if key == "preset":
+                    self.modulation_changed.update({"texture", "top", "bottom"})
+        from gwendolyn_vacuglide import tool_available
+        if SESSION_MODE == "vector" and not tool_available(self.profile, name):
+            return {"ok": False, "error": "That electrode control is outside the selected hardware setup."}
+        if not capability_allowed(self.profile, name):
+            return {"ok": False, "error": "Unavailable in Primary three-phase only control profile", "action": name}
         if SESSION_MODE == "signal_lab" and name.startswith("vector_") and name != "vector_stop":
             raise ValueError("Vector controls are unavailable in this Signal Lab session")
         if SESSION_MODE == "vector" and name.startswith("signal_lab_"):
@@ -2859,6 +3201,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "vector_set_texture": ("POST", "/v1/semantic/texture", {"texture": args.get("texture")}),
             "vector_set_primary_spatial": ("POST", "/v1/semantic/primary-spatial", {"primary_spatial": args.get("primary_spatial")}),
             "vector_set_variation": ("POST", "/v1/semantic/variation", {"variation": args.get("variation")}),
+            "vector_set_symphony_mix": ("POST", "/v1/semantic/symphony-mix", {"symphony_mix": args.get("symphony_mix")}),
             "vector_set_top_focus": ("POST", "/v1/semantic/top-focus", {"top_focus": args.get("top_focus")}),
             "vector_set_bottom_focus": ("POST", "/v1/semantic/bottom-focus", {"bottom_focus": args.get("bottom_focus")}),
             "vector_top_spatial_gain": ("POST", "/v1/spatial-gain/top", {"action": args.get("action")}),
@@ -2920,8 +3263,14 @@ This personality governs selection, pacing and interpretation—not Vector truth
             return result
 
     def compact_state(self, s: Dict[str, Any]) -> Dict[str, Any]:
+        from gwendolyn_vacuglide import semantic_state
         return {
+            "vacuglide": semantic_state(s.get("vacuglide")),
             "engine_state": s.get("engine_state") or s.get("engine"),
+            "output_enabled": s.get("output_enabled"),
+            "running": s.get("running"),
+            "instance_pulses": s.get("instance_pulses"),
+            "capabilities": s.get("capabilities"),
             "preset": s.get("preset"),
             "rolling_variety": s.get("rolling_variety"),
             "signal": s.get("signal"),
@@ -2996,17 +3345,17 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "bottom_focus": ["Prostate Focus", "Anal Focus", "Perineum Focus", "Bottom Sweep", "Bottom Full"],
             "texture": ["Smoothest", "Smooth", "Normal", "Rough", "Roughest"],
             "variation": ["Still", "Subtle", "Normal", "Lively", "Wild"],
+            "symphony_mix": ["Balanced Classic", "Contrary Motion", "Call & Response", "Anchored Groove"],
         }
+        from gwendolyn_vacuglide import control_context
+        hardware = control_context(self.profile, current, choices)
         available: Dict[str, List[str]] = {}
         for key, values in choices.items():
             active = str(current.get(key) or "").strip().lower()
             available[key] = [value for value in values if value.lower() != active]
         engine = str(state.get("engine_state") or "unknown")
         return {
-            "hardware": {
-                "top": self.profile.get("top_electrode_name", "Top electrode"),
-                "bottom": self.profile.get("bottom_electrode_name", "Bottom electrode"),
-            },
+            "hardware": hardware,
             "engine_state": engine,
             "preset": state.get("preset"),
             "spatial_gain": state.get("spatial_gain"),
@@ -3053,6 +3402,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "bottom_focus": {"bottom_focus", "bottomfocus", "bottom"},
             "texture": {"texture"},
             "variation": {"variation"},
+            "symphony_mix": {"symphony_mix", "symphonymix"},
         }.get(wanted, {wanted})
         if isinstance(obj, dict):
             for k, v in obj.items():
@@ -3103,6 +3453,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
         dims = {
             "texture": {"texture"},
             "variation": {"variation"},
+            "symphony_mix": {"symphony_mix", "symphonymix"},
             "top_focus": {"top_focus", "topfocus"},
             "bottom_focus": {"bottom_focus", "bottomfocus"},
         }
@@ -3157,6 +3508,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
         mapping = {
             "vector_set_texture": ("texture", args.get("texture")),
             "vector_set_variation": ("variation", args.get("variation")),
+            "vector_set_symphony_mix": ("symphony_mix", args.get("symphony_mix")),
             "vector_set_top_focus": ("top_focus", args.get("top_focus")),
             "vector_set_bottom_focus": ("bottom_focus", args.get("bottom_focus")),
         }
@@ -3180,7 +3532,10 @@ This personality governs selection, pacing and interpretation—not Vector truth
     def _action_is_baseline_move(self, name: str, args: Dict[str, Any]) -> bool:
         key, desired = self._action_state_key_value(name, args)
         if key:
-            return str(desired).strip().lower() == self._baseline_values()[key].strip().lower()
+            baselines = self._baseline_values()
+            if key not in baselines:
+                return False
+            return str(desired).strip().lower() == baselines[key].strip().lower()
         if name in ("vector_restore_modifiers",):
             return True
         if name in ("vector_top_spatial_gain", "vector_bottom_spatial_gain"):
@@ -3247,6 +3602,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
                     recent_keys.append(key)
         order = recent_keys + [k for k in ("top_focus", "bottom_focus", "texture", "variation") if k not in recent_keys]
         for key in order:
+            if not capability_allowed(self.profile, name_for_key[key]):
+                continue
             current = self.current_vector_semantic.get(key)
             desired = baseline.get(key)
             if current is None or desired is None:
@@ -3314,7 +3671,13 @@ This personality governs selection, pacing and interpretation—not Vector truth
         value = str(self.profile.get("narrative_randomness", "Medium") or "Medium").strip().lower()
         return {"low": 0.25, "medium": 0.55, "high": 0.85}.get(value, 0.55)
 
+    def _conducted_open_ended(self) -> bool:
+        return bool(self.cfg.get("signal_lab_open_ended_autonomy", True))
+
     def _narrative_arc_stage(self) -> str:
+        if (SESSION_MODE == "signal_lab" and getattr(self, "conducted_session_active", False)
+                and self._conducted_open_ended()):
+            return "ongoing adaptive exploration"
         timeline = self.last_live_state.get("timeline") or {}
         if not isinstance(timeline, dict) or not timeline.get("loaded"):
             # Conversation still has continuity even without a script clock.
@@ -3359,7 +3722,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             anchors.append(m.group(1))
         chunks = anchors or re.split(r"[.;]", brief)
         stop = {
-            "about","after","again","areas","could","feel","feels","feeling","feelings","should","would","there","their","these","those","thing","things","session","brief","user","gwendolyn","reference","references","opportunity","arises","inventive","dramatic","expressive","suggesting","increase","intensity","challenge","challenging","likes","liked","other","randomness","journey","progresses","particularly","assertive","express","describing","description","mood","produce","produced","light","please","feel free","if the opportunity","etc","refrence","reference"
+            "about","after","again","areas","could","feel","feels","feeling","feelings","should","would","there","their","these","those","thing","things","session","brief","gwendolyn","reference","references","opportunity","arises","inventive","dramatic","expressive","suggesting","increase","intensity","challenge","challenging","likes","liked","other","randomness","journey","progresses","particularly","assertive","express","describing","description","mood","produce","produced","light","please","feel free","if the opportunity","etc","refrence","reference"
         }
         out=[]
         def add(x: str):
@@ -3487,8 +3850,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
         if not brief:
             return []
         legacy_heading = re.compile(
-            r"(?:recall beat|name marker|dress code|pleasure-attire association|"
-            r"user-defined sensation protocol|tension-restraint analogy|the ending)", re.I)
+            r"(?:the ending)", re.I)
         flexible_heading = re.compile(
             r"^(?:\d+[.)]\s*)?(?:introduction|personalisation|personalization|"
             r"session body(?:\s*[123])?|session closure)\b", re.I)
@@ -3536,19 +3898,6 @@ This personality governs selection, pacing and interpretation—not Vector truth
         """Use conservative evidence rules; elapsed time alone never completes a beat."""
         label_l = label.lower()
         text = transcript.lower()
-        if "recall beat" in label_l:
-            return bool(re.search(r"(?:felt|feel|pre-?charg|remember).{0,90}(?:stocking|nylon|lace)|(?:stocking|nylon|lace).{0,90}(?:felt|feel|pre-?charg|remember)", text))
-        if "name marker" in label_l:
-            return "stephanie emerges" in text
-        if "dress code" in label_l:
-            cues = ("stocking", "suspender", "heel", "mistress")
-            return sum(cue in text for cue in cues) >= 3
-        if "pleasure-attire" in label_l:
-            return bool(re.search(r"(?:signal|carrier).{0,100}(?:silence|still|sleep|lower|absence)|(?:silence|absence).{0,100}(?:stocking|nylon|garter|lace)", text))
-        if "user-defined sensation" in label_l:
-            return bool(re.search(r"spread (?:your|her) legs", text) and "strap-on" in text)
-        if "tension-restraint" in label_l:
-            return bool(re.search(r"held (?:up|back).{0,80}held (?:up|back)|heels?.{0,100}knees?", text))
         if "ending" in label_l:
             return bool(re.search(r"(?:carry|familiar) (?:the |this )?ache|continuation.{0,80}next session", text))
         return False
@@ -3624,6 +3973,27 @@ This personality governs selection, pacing and interpretation—not Vector truth
             return True
         return False
 
+    @staticmethod
+    def _signal_lane_verified(expected, actual, state, lane):
+        if not isinstance(expected, dict) or not isinstance(actual, dict):
+            return False
+        control = state.get("heart_tempo_control") or {}
+        if (control.get("active") and control.get("target") == lane
+                and control.get("mode") in {"escalation", "double", "relief"}
+                and control.get("ratio") == {"escalation": 1.0, "double": 2.0, "relief": 0.9}[control["mode"]]):
+            # The live primary rate belongs to the latched heartbeat override,
+            # not this semantic edit. All other dimensions still require a match.
+            preset = state.get("active_preset") or {}
+            rate = actual.get("amFreq")
+            low, high = preset.get("am_rate_min_hz"), preset.get("am_rate_max_hz")
+            if (not isinstance(rate, (int, float)) or isinstance(rate, bool)
+                    or not isinstance(low, (int, float)) or not isinstance(high, (int, float))
+                    or not low <= rate <= high):
+                return False
+            return matches({k: v for k, v in expected.items() if k != "amFreq"},
+                           {k: v for k, v in actual.items() if k != "amFreq"})
+        return matches(expected, actual)
+
     def _verified_control(self, name: str, args: Dict[str, Any], result: Dict[str, Any]) -> bool:
         if not isinstance(result, dict) or not result.get("ok") or result.get("noop") or result.get("error"):
             return False
@@ -3640,8 +4010,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
                         and matches(args.get("transition_seconds"), command.get("transition_seconds"))
                         and (state.get("last_command") or {}).get("request_id") == command["request_id"]
                         and command.get("left_signal") and command.get("right_signal")
-                        and matches(command["left_signal"], live.get("left_signal"))
-                        and matches(command["right_signal"], live.get("right_signal")))
+                        and self._signal_lane_verified(command["left_signal"], live.get("left_signal"), state, "left")
+                        and self._signal_lane_verified(command["right_signal"], live.get("right_signal"), state, "right"))
         if name == "signal_lab_neutral":
             state = result.get("verification_state") or {}
             live = state.get("live") or {}
@@ -3737,7 +4107,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
         if name in {"signal_lab_apply", "signal_lab_heart_tempo", "signal_lab_neutral"} and result.get("ok"):
             # The bridge's POST queues a GUI event. Confirm only after its live
             # readback matches that exact command, not merely the HTTP acknowledgement.
-            # This includes the preset baseline applied before autonomy has armed.
+            # This includes the preset baseline applied before autonomy has armed,
+            # when no autonomous generation marker exists yet.
             deadline = time.monotonic() + 1.0
             while True:
                 try:
@@ -3748,6 +4119,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
                     break
                 time.sleep(0.05)
         verified = self._verified_control(name, args, result)
+        if name.startswith("vector_") and name != "vector_get_state":
+            outcome = "Confirmed" if verified else "Unverified" if result.get("ok") else "Failed"
+            self.session_status.receipt("Vector command", outcome)
         if record_state:
             after_state = (result.get("verification_state") or result.get("state")
                            or self._control_state_snapshot(name))
@@ -3787,13 +4161,27 @@ This personality governs selection, pacing and interpretation—not Vector truth
                                            or generation != self.current_voice_generation())
 
     def _publish_reply(self, text: str) -> str:
+        include_pending = not getattr(self.director_thread, "omit_pending_reply", False)
+        if SESSION_MODE == "vector":
+            from gwendolyn_vacuglide import suppress_unavailable_proposals, tool_available
+            text = suppress_unavailable_proposals(self.profile, text, direct_vector_action)
+            if self.pending_proposal_action and not tool_available(self.profile, self.pending_proposal_action[0]):
+                self.pending_proposal_action = None
+                self.pending_proposal_text = ""
+                self.pending_proposal_at = 0.0
         original = text
+        if SESSION_MODE == "vector":
+            from gwendolyn_vacuglide import ground_vacuglide_reply
+            text = ground_vacuglide_reply(self, text)
         generation = getattr(self.director_thread, "generation", None)
         deferred = self._autonomous_interrupted()
-        pending = self.conductor.pending_text()
+        pending = self.conductor.pending_text() if include_pending else ""
         if deferred:
             text = ""
-        elif pending:
+        elif include_pending and SESSION_MODE == "vector" and self.profile.get("autonomy") == "Delegated" and text:
+            from delegated_vector import apply_proposal
+            text = apply_proposal(self, text, direct_vector_action, capability_allowed, has_proposal_cue)
+        if not deferred and pending:
             # Facts are inserted after model grounding/repetition gates. They retain their
             # own controller evidence even after a reactive turn resets its action ledger.
             text = pending if generation is not None or text == self._profile_fallback() else pending + (" " + text if text else "")
@@ -3806,8 +4194,30 @@ This personality governs selection, pacing and interpretation—not Vector truth
             self.history.append({"role": "assistant", "content": text})
             self.trim_history()
         if text:
+            capture_offer = getattr(self, "_capture_conducted_offer", None)
+            if capture_offer:
+                capture_offer(text)
+            self.continuity_assistant(text)
             self.emit("assistant", text)
         return text
+
+    def advance_cue(self):
+        if self.cues.advance():
+            self.cue_changed()
+
+    def cue_changed(self):
+        # Cancel stale generated adaptations and bring the next authorized
+        # decision forward. A cue never arms control or impersonates speech.
+        self.signal_user_revision = getattr(self, "signal_user_revision", 0) + 1
+        if getattr(self, "conducted_session_active", False):
+            self.last_conducted_decision_at = 0.0
+        if getattr(self, "modulation_active", False):
+            with self.modulation_lock:
+                self.modulation_revision += 1
+                self.modulation_due = 0.0
+        self.proactive_snooze_until = 0.0
+        self.emit("cue_changed", self.cues.snapshot())
+        self._journal_event("narrative_cue_selected", {k:v for k,v in self.cues.snapshot().items() if k != "items"})
 
     def narrative_context(self, proactive: bool = False) -> Tuple[str, str]:
         """Return deterministic creative direction for Qwen, never physical authority."""
@@ -3834,6 +4244,13 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "A beat may be purely conversational and does not authorize any Vector action." + brief_conductor
         )
         log(f"NARRATIVE arc={self.narrative_arc_template!r} stage={stage} beat={beat!r} motif={motif_hint!r} recent={self.narrative_recent_beats[-4:]}")
+        cues = getattr(self, "cues", None)
+        if cues:
+            text += cues.context()
+        reader = getattr(self, "civet_sensor", None)
+        if reader is not None:
+            text += "\nREAD-ONLY CIVET NARRATIVE CONTEXT:\n" + json.dumps(
+                civet_conversational_context(reader, self.cfg), ensure_ascii=False)
         return beat, text
 
     def _record_narrative_beat(self, beat: str) -> None:
@@ -3853,6 +4270,34 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 self.narrative_callback_queue = self.narrative_callback_queue[-6:]
         self.narrative_turn_counter += 1
 
+    def _capture_conducted_offer(self, reply: str) -> bool:
+        """Latch only a published, explicit offer of full Signal Lab autonomy."""
+        if (SESSION_MODE != "signal_lab" or getattr(self, "modulation_active", False)
+                or getattr(self, "modulation_pending", False)
+                or getattr(self, "conducted_session_active", False)):
+            return False
+        if not re.search(r"\b(?:would you like|shall i|may i|can i|let me)\b", reply, re.I):
+            return False
+        if not re.search(r"\b(?:conduct|begin|start|run)\b.{0,100}\b(?:autonomous|conducted)\b", reply, re.I):
+            return False
+        if re.search(r"\b(?:cannot|can't|not ready|unable|without|modulation)\b", reply, re.I):
+            return False
+        words = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+                 "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+        duration = re.search(r"\b(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)[- ]minutes?\b", reply, re.I)
+        minutes = None
+        if duration:
+            token = duration.group(1).lower()
+            minutes = words[token] if token in words else float(token)
+            if not 1 <= minutes <= 120:
+                return False
+        self.conducted_offer_minutes = minutes
+        self.conducted_consent_pending = True
+        self.conducted_consent_requested_at = time.monotonic()
+        self.pending_signal_lab_proposal = ""
+        self._journal_event("conducted_conversational_offer", {"text": reply, "duration_minutes": minutes})
+        return True
+
     def _capture_conversational_proposal(self, reply: str) -> bool:
         """Capture executable proposals made during ordinary conversation.
 
@@ -3870,6 +4315,10 @@ This personality governs selection, pacing and interpretation—not Vector truth
         action = direct_vector_action(reply, vector_stopped=False)
         if not action:
             return False
+        from gwendolyn_vacuglide import tool_available
+        if not (capability_allowed(self.profile, action[0]) and tool_available(self.profile, action[0])):
+            log('PROPOSAL suppressed unavailable control: '+action[0])
+            return False
         if self._action_is_noop(action[0], action[1]):
             log(f"PROPOSAL rejected no-op {action[0]} {action[1]}")
             self.last_proposal_rejected_noop = True
@@ -3886,17 +4335,17 @@ This personality governs selection, pacing and interpretation—not Vector truth
         if SESSION_MODE != "signal_lab" or not reply:
             return False
         proposes = re.search(
-            r"\b(?:i can|i could|i would|i(?:'|’)ll|let me|shall i|would you like|i propose|i suggest)\b",
+            r"\b(?:i can|i could|i would|i(?:'|’)ll|i(?:'|’)m going to|i am going to|let me|shall (?:i|we)|would you like|i propose|i suggest)\b",
             reply, re.I,
         )
         has_signal_dimension = re.search(
-            r"\b(?:signal|lane|stairway|moaner|intensity|volume|texture|smooth|rough|carrier|"
+            r"\b(?:signal|laneintensity|volume|texture|smooth|rough|carrier|"
             r"vibration|pulse|tap|modulation|drift|secondary)\w*\b",
             reply, re.I,
         )
         has_change = re.search(
             r"\b(?:change|adjust|set|make|increase|decrease|raise|lower|sharpen|soften|"
-            r"smooth|roughen|slow|speed|tighten|strengthen|weaken|hold|start)\w*\b",
+            r"smooth|roughen|slow|speed|tighten|strengthen|weaken|hold|start|introduce|add)\w*\b",
             reply, re.I,
         )
         if not (proposes and has_signal_dimension and has_change):
@@ -3904,6 +4353,33 @@ This personality governs selection, pacing and interpretation—not Vector truth
         self.pending_signal_lab_proposal = reply
         log("SIGNAL LAB proposal captured for short-form approval")
         return True
+
+    @staticmethod
+    def _proposalize_signal_lab_reply(reply: str) -> str:
+        """Turn future execution wording into an explicit, reviewable proposal."""
+        raw = (reply or "").strip()
+        rewritten = re.sub(
+            r"^\s*(?:i(?:'|’)m going to|i am going to|i(?:'|’)ll|i will|let me)\s+",
+            "Would you like me to ", raw, count=1, flags=re.I,
+        )
+        if rewritten == raw:
+            return raw
+        rewritten = rewritten.rstrip()
+        if rewritten.endswith("."):
+            rewritten = rewritten[:-1]
+        if not rewritten.endswith("?"):
+            rewritten += "?"
+        return rewritten
+
+    @staticmethod
+    def _looks_like_conducted_consent(text: str) -> bool:
+        """Accept a direct answer to the conducted-session consent question."""
+        return bool(re.fullmatch(
+            r"\s*(?:yes(?:\s+please)?|yeah|yep|absolutely|do it|please do|please begin|"
+            r"please|please start|please proceed|begin|start|proceed|go ahead|let(?:'|’)s (?:begin|start|do it))"
+            r"[.!]?\s*",
+            text or "", re.I,
+        ))
 
     @staticmethod
     def _proposal_mentions_multiple_actions(reply: str) -> bool:
@@ -3922,6 +4398,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 categories.add("texture")
             if re.search(r"\b(?:still|subtle|normal|lively)\b", clause):
                 categories.add("variation")
+            if re.search(r"\b(?:symphony|balanced classic|contrary motion|call (?:&|and) response|anchored groove)\b", clause):
+                categories.add("symphony_mix")
             if re.search(r"\b(?:spatial gain|gain|intensity)\b", clause):
                 categories.add("gain")
         return len(categories) > 1
@@ -4016,7 +4494,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             )
         prompt = (
             "AUTONOMOUS VECTOR CHANGE NARRATION. The change has already been validated and executed. Speak as the active Director "
-            "in two to four expressive sentences. Announce the specific change naturally, then explain why you chose it now and how "
+            "at the selected response verbosity. Announce the specific change naturally, then explain why you chose it now and how "
             "it advances the selected session description, goal, narrative arc, or the user’s recent feedback. This was your autonomous "
             "decision, so do not say 'Done', sound like an assistant acknowledging an order, ask permission, mention tools/APIs/JSON, "
             "or invent a physical sensation the user has not reported. Keep the factual change consistent with the grounded confirmation.\n\n"
@@ -4041,6 +4519,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
         return f"{factual} I chose it now because {purpose}."
 
     def _handle_vector_autonomous_command(self, text: str, timings: Timings) -> bool:
+        if getattr(self, "modulation_active", False) or getattr(self, "modulation_pending", False):
+            return False
         """Explicitly arm or disarm bounded Vector autonomy for this Vector-only process."""
         if SESSION_MODE != "vector":
             return False
@@ -4117,10 +4597,24 @@ This personality governs selection, pacing and interpretation—not Vector truth
         return True
 
     def _handle_conducted_session_command(self, text: str, timings: Timings) -> bool:
+        if getattr(self, "modulation_active", False) or getattr(self, "modulation_pending", False):
+            return False
         if SESSION_MODE != "signal_lab":
             return False
         raw = text or ""
-        consent_confirmation = bool(self.conducted_consent_pending and self._looks_like_approval(raw))
+        now = time.monotonic()
+        consent_fresh = bool(
+            self.conducted_consent_pending
+            and self.conducted_consent_requested_at
+            and now - self.conducted_consent_requested_at <= 120.0
+        )
+        if self.conducted_consent_pending and not consent_fresh:
+            self.conducted_consent_pending = False
+            self.conducted_consent_requested_at = 0.0
+            self._journal_event("conducted_go_ahead_expired", {"user_text": raw})
+        offered_minutes = getattr(self, "conducted_offer_minutes", None) if consent_fresh else None
+        self.conducted_offer_minutes = None
+        consent_confirmation = bool(consent_fresh and self._looks_like_conducted_consent(raw))
         consent_rejection = bool(self.conducted_consent_pending and self._looks_like_rejection(raw))
         start = is_conducted_session_start_command(raw)
         if (self.conducted_start_pending and re.search(
@@ -4132,6 +4626,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             start = True
         if consent_rejection:
             self.conducted_consent_pending = False
+            self.conducted_consent_requested_at = 0.0
             self.conducted_start_pending = False
             self._journal_event("conducted_go_ahead_declined", {"user_text": raw})
             self._emit_local_turn(raw, "Understood. Conducted Session remains disarmed and the current signal is unchanged.", timings, "CONDUCT")
@@ -4139,6 +4634,12 @@ This personality governs selection, pacing and interpretation—not Vector truth
         hold = bool(re.search(r"\b(?:hold|freeze)\b.{0,35}\b(?:conducted session|current signal|autonomy)\b", raw, re.I))
         resume = bool(re.search(r"\b(?:resume|continue)\b.{0,35}\b(?:conducted session|conducting|autonomy)\b", raw, re.I))
         stop = bool(re.search(r"\b(?:stop|end|disarm)\b.{0,35}\b(?:conducted session|conducting|autonomy)\b", raw, re.I))
+        if self.conducted_consent_pending and not consent_confirmation and not consent_rejection and not start:
+            # Consent applies only to the next direct answer.  Do not let an
+            # unrelated compliment later in the session arm autonomy.
+            self.conducted_consent_pending = False
+            self.conducted_consent_requested_at = 0.0
+            self._journal_event("conducted_go_ahead_cleared_by_other_turn", {"user_text": raw})
         if not any((start, hold, resume, stop)):
             return False
         if start:
@@ -4152,6 +4653,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
                     reply = "Arm the headphone monitor and start playback first; I won’t begin an autonomous session without an audible operator-controlled output."
                 elif not consent_confirmation:
                     self.conducted_consent_pending = True
+                    self.conducted_consent_requested_at = time.monotonic()
                     self.conducted_start_pending = False
                     self._journal_event("conducted_go_ahead_announced", {
                         "announcement": "bounded autonomous lane changes inside the active preset",
@@ -4167,8 +4669,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
                     minutes = max(1.0, float(preset.get("session_duration_minutes") or 45.0))
                     now = time.monotonic()
                     session_elapsed = max(0.0, now - self.conductor.started_at)
-                    if session_elapsed >= minutes * 60.0:
+                    if not self._conducted_open_ended() and session_elapsed >= minutes * 60.0:
                         self.conducted_consent_pending = False
+                        self.conducted_consent_requested_at = 0.0
                         self._journal_event("conducted_session_start_rejected", {
                             "reason": "closure_window_open",
                             "elapsed_seconds": round(session_elapsed, 3),
@@ -4179,13 +4682,22 @@ This personality governs selection, pacing and interpretation—not Vector truth
                         return True
                     # A Conducted Session begins inside its operator-owned
                     # envelope. The loaded reference JSON is inspiration, not
-                    # an exemption from the selected preset. Establish and
-                    # verify a deterministic baseline before granting autonomy.
-                    baseline_args = signal_lab_preset_start_args(snapshot)
+                    # an exemption from the selected preset. Select a reference-
+                    # inspired opening when configured, project it into that
+                    # envelope, and verify it before granting autonomy.
+                    if bool(self.cfg.get("signal_lab_startup_variety", True)):
+                        baseline_args = signal_lab_varied_start_args(
+                            snapshot,
+                            self.cfg.get("signal_lab_reference_sessions_dir") or
+                            "",
+                        )
+                    else:
+                        baseline_args = signal_lab_preset_start_args(snapshot)
                     self.reset_action_ledger()
                     baseline_result = self.execute_tool("signal_lab_apply", baseline_args)
                     if not self._verified_control("signal_lab_apply", baseline_args, baseline_result):
                         self.conducted_consent_pending = False
+                        self.conducted_consent_requested_at = 0.0
                         self.conducted_start_pending = False
                         self._journal_event("conducted_preset_baseline_rejected", {
                             "active_preset": preset,
@@ -4201,9 +4713,18 @@ This personality governs selection, pacing and interpretation—not Vector truth
                         "verified_live_state": live,
                     })
                     self.conducted_session_active = True
+                    self.conducted_default_start_disabled = True
                     self.conducted_session_held = False
                     self.conducted_session_started_at = now
-                    self.conducted_session_ends_at = self.conductor.started_at + minutes * 60.0
+                    deadline = self.conductor.started_at + minutes * 60.0
+                    if offered_minutes is not None:
+                        deadline = min(deadline, now + offered_minutes * 60.0)
+                        minutes = (deadline - now) / 60.0
+                    if self._conducted_open_ended():
+                        deadline = 0.0
+                        minutes = 0.0
+                    self.conducted_session_ends_at = deadline
+                    self.conducted_recent_adaptations = []
                     self.conducted_session_duration_minutes = minutes
                     self.conducted_session_completed_at = 0.0
                     self.conducted_session_neutral_confirmed = False
@@ -4211,6 +4732,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
                     self.conducted_decision_count = 0
                     self.conducted_start_pending = False
                     self.conducted_consent_pending = False
+                    self.conducted_consent_requested_at = 0.0
                     self.conducted_final_wave_announced = False
                     self.conducted_narrative_anchor = self._narrative_arc_stage()
                     self.proactive_snooze_until = 0.0
@@ -4221,17 +4743,35 @@ This personality governs selection, pacing and interpretation—not Vector truth
                         "narrative_arc": self.narrative_arc_template,
                         "active_preset": preset,
                         "initial_live_state": live,
-                        "authority": "assistant_announcement_then_explicit_user_consent",
-                        "consent_text": raw,
+                        "authority": (
+                            "configured_signal_lab_default"
+                            if self.conducted_default_start_inflight else
+                            "assistant_announcement_then_explicit_user_consent"
+                        ),
+                        "consent_text": (
+                            "saved default: bounded Conducted Session"
+                            if self.conducted_default_start_inflight else raw
+                        ),
                         "session_elapsed_at_activation_seconds": round(session_elapsed, 3),
                         "clock_source": "session_conductor_started_at",
-                        "configured_deadline_seconds_from_session_start": round(minutes * 60.0, 3),
+                        "configured_deadline_seconds_from_session_start": (round(deadline - self.conductor.started_at, 3) if deadline else None),
+                        "open_ended": self._conducted_open_ended(),
                         "narrative_anchor": self.conducted_narrative_anchor,
                     })
                     reply = (
-                        f"Conducted Session is armed for the preset’s {minutes:g}-minute duration. "
-                        f"I’ve established and verified the {preset.get('name') or 'active'} preset baseline. "
-                        f"Your go-ahead is recorded. I’ll continue from the current {self.conducted_narrative_anchor} stage rather than restarting the opening."
+                        "Conducted Session is active with no timed ending. I’ve verified the preset baseline and will adapt within its limits until you ask me to hold or stop."
+                        if self._conducted_open_ended() else (
+                        (
+                            f"Conducted Session is active by default for the preset’s {minutes:g}-minute duration. "
+                            f"I’ve established and verified the {preset.get('name') or 'active'} preset baseline and will make bounded autonomous changes from here."
+                        )
+                        if self.conducted_default_start_inflight else
+                        (
+                            f"Conducted Session is armed for {minutes:g} minutes within the preset’s limits. "
+                            f"I’ve established and verified the {preset.get('name') or 'active'} preset baseline. "
+                            f"Your go-ahead is recorded. I’ll continue from the current {self.conducted_narrative_anchor} stage rather than restarting the opening."
+                        )
+                    )
                     )
                     log(f"CONDUCTED SESSION armed duration={minutes:g}m interval={self.conducted_interval_seconds():.0f}s "
                         f"clock=session_conductor_started_at elapsed_at_activation={session_elapsed:.3f}s")
@@ -4257,6 +4797,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             self.conducted_session_active = False
             self.conducted_session_held = False
             self.conducted_start_pending = False
+            self.conducted_default_start_disabled = True
             self._journal_event("conducted_session_disarmed", {
                 "decision_count": self.conducted_decision_count,
                 "current_signal_preserved": True,
@@ -4266,7 +4807,81 @@ This personality governs selection, pacing and interpretation—not Vector truth
         self._emit_local_turn(text, reply, timings, "CONDUCT")
         return True
 
+    def _run_default_conducted_start(self) -> None:
+        """Arm the saved default once playback and the monitor are live."""
+        self.director_thread.generation = self.current_voice_generation()
+        try:
+            snapshot = self.signal_lab_get("/v1/state", timeout=1.5)
+            live = (snapshot or {}).get("live") or {}
+            monitor = live.get("headphone_monitor") or {}
+            if not live.get("playing") or not monitor.get("audible"):
+                if not self.conducted_default_wait_logged:
+                    log("CONDUCTED SESSION default waiting for playing signal and audible monitor")
+                    self.conducted_default_wait_logged = True
+                return
+            self.conducted_default_wait_logged = False
+            # Only one automatic attempt is made per launch. A failed baseline
+            # remains disarmed and can be retried explicitly by the operator.
+            self.conducted_default_start_disabled = True
+            self.conducted_default_start_inflight = True
+            self.conducted_consent_pending = True
+            self.conducted_consent_requested_at = time.monotonic()
+            self._journal_event("conducted_default_start_requested", {
+                "source": "signal_lab_autostart_conducted_session",
+                "monitor": monitor,
+            })
+            self._handle_conducted_session_command("Please begin", Timings())
+        except Exception as exc:
+            self.conducted_default_start_disabled = True
+            log(f"CONDUCTED SESSION default start failed: {type(exc).__name__}: {exc}")
+        finally:
+            self.conducted_default_start_inflight = False
+            self.director_thread.generation = None
+            with self.proactive_lock:
+                self.proactive_inflight = False
+
+    def _awaiting_vector_proposal_reply(self) -> bool:
+        """Keep automatic conversation and control from superseding a live offer."""
+        if SESSION_MODE != "vector" or not self.pending_proposal_action or not self.history:
+            return False
+        if not 0 <= time.monotonic() - self.pending_proposal_at <= 90:
+            return False
+        latest = self.history[-1]
+        if latest.get("role") != "assistant":
+            return False
+        text = latest.get("content", "")
+        return bool(text and (
+            text == self.pending_proposal_text
+            or (has_proposal_cue(text)
+                and direct_vector_action(text, vector_stopped=False) == self.pending_proposal_action)
+        ))
+
     def proactive_tick(self) -> None:
+        if self._modulation_tick():
+            return
+        now = time.monotonic()
+        default_conducted_due = bool(
+            SESSION_MODE == "signal_lab"
+            and bool(self.cfg.get("signal_lab_autostart_conducted_session", False))
+            and not self.conducted_default_start_disabled
+            and not self.conducted_session_active
+        )
+        if default_conducted_due:
+            if self.current_state != "READY" or self.recording:
+                return
+            if now - self.conducted_default_last_check_at < 2.0:
+                return
+            self.conducted_default_last_check_at = now
+            with self.proactive_lock:
+                if self.proactive_inflight:
+                    return
+                self.proactive_inflight = True
+            threading.Thread(
+                target=self._run_default_conducted_start,
+                daemon=True,
+                name="SignalLabDefaultConductor",
+            ).start()
+            return
         interval = (
             self.conducted_interval_seconds()
             if SESSION_MODE == "signal_lab" and self.conducted_session_active else
@@ -4276,7 +4891,6 @@ This personality governs selection, pacing and interpretation—not Vector truth
         )
         if not interval or self.current_state != "READY" or self.recording:
             return
-        now = time.monotonic()
         if SESSION_MODE == "vector" and self.vector_autonomous_active and self.vector_autonomous_held:
             return
         duration_due = False
@@ -4344,11 +4958,11 @@ This personality governs selection, pacing and interpretation—not Vector truth
             )
             autonomous = bool(getattr(self, "vector_autonomous_active", False) and not getattr(self, "vector_autonomous_held", False))
             prompt = (
-                "SIGNAL LAB PRESENCE MOMENT. the user has been quiet for approximately the configured idle interval. "
+                "SIGNAL LAB PRESENCE MOMENT. The user has been quiet for approximately the configured idle interval. "
                 "Restore the feeling of an attentive companion by speaking naturally from the ongoing conversation and the supplied live two-lane state. "
                 "Prefer an observation, callback, imaginative continuation, gentle tease, or an open conversational question. "
                 "Do not merely announce that you are still here and do not ask generic wellbeing questions. "
-                "Normally use two to four expressive sentences; this is conversation, not a terse status report. "
+                "Follow the selected response verbosity; at expansive verbosity, develop three to six sentences of companion narration. "
                 "Most presence moments must leave the signal unchanged. Only when the selected narrative beat is explicitly 'propose' may you propose ONE named Signal Lab dimension and direction. "
                 "A proposal must use the form 'I propose ... Shall I do that?' and must remain unexecuted until the user approves it. "
                 "Never claim that you changed, adjusted, started, or stopped the signal. Never mention Vector, internal JSON, tools, timers, or diagnostic state."
@@ -4444,8 +5058,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
         beat, narrative = self.narrative_context(proactive=True)
         elapsed = max(0.0, now - self.conductor.started_at)
         total = max(1.0, self.conducted_session_ends_at - self.conductor.started_at)
-        progress = min(1.0, elapsed / total)
-        if progress >= 0.80 and not self.conducted_final_wave_announced:
+        progress = min(1.0, elapsed / total) if self.conducted_session_ends_at else 0.0
+        if self.conducted_session_ends_at and progress >= 0.80 and not self.conducted_final_wave_announced:
             self.conducted_final_wave_announced = True
             self.last_conducted_decision_at = now
             announcement = "This is the final wave. I’ll shape this last cycle deliberately, then move into the closing sequence."
@@ -4457,6 +5071,13 @@ This personality governs selection, pacing and interpretation—not Vector truth
             self.enqueue_voice(announcement, Timings(), voice_id=self.next_voice_tx("FINAL-WAVE"))
             log(f"CONDUCTED SESSION final wave announced progress={progress:.3f}")
             return
+        recent_adaptations = getattr(self, "conducted_recent_adaptations", [])
+        adaptation_approach, adaptation_hint = adaptation_suggestion(recent_adaptations, getattr(self, "narrative_rng", None))
+        timing_direction = (
+            "This session is open-ended. There is no final wave, deadline, automatic climax or closing phase. Develop, contrast, simplify and revisit successful qualities as feedback supports. Do not steadily escalate intensity or repeat baseline establishment. "
+            if not self.conducted_session_ends_at else
+            "During the final ten percent, move toward a calmer ending. "
+        )
         design_prompt = (
             "CONDUCTED SIGNAL LAB DECISION. Return ONLY one JSON object with left and right objects containing "
             "intensity, texture, vibration_rate, vibration_depth, secondary_rate, secondary_depth, and modulation, "
@@ -4468,9 +5089,12 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "You have autonomous authority inside the active preset. "
             "Use the chosen narrative arc, current progress, recent conversation and exact live two-lane state. Respond to the user’s feedback: "
             "positive feedback normally supports holding or developing the successful quality; discomfort or reduction language must reduce the relevant dimension. "
-            "The preset starting frequency is an opening baseline, not a value to pin indefinitely. Across the session, deliberately explore different carrier/texture positions within the active preset unless the latest feedback supports holding the current texture. Avoid repeatedly returning both lanes to the minimum carrier, and allow the lanes to differ when that creates a purposeful relationship. "
             "Make a coherent perceptual decision, not random independent numbers. Preserve useful asymmetry. Prefer one principal perceptual change per decision; "
-            "Electron will stage character changes before intensity. During the final ten percent, move toward a calmer ending. "
+            "The preset starting frequency is an opening baseline, not a value to pin indefinitely. Across the session, deliberately explore different carrier/texture positions within the active preset unless the user's latest feedback supports holding the current texture. Avoid repeatedly returning both lanes to the minimum carrier, and allow the lanes to differ when that creates a purposeful relationship. "
+            "Electron will stage character changes before intensity. "
+            + timing_direction +
+            f"Creative suggestion: {adaptation_hint} This is optional: current user feedback and successful qualities override novelty. Never vary a dimension the user asked to hold. "
+            f"Recent verified adaptations: {json.dumps(recent_adaptations, ensure_ascii=False)}. Avoid repeating the same state or approach unless feedback warrants it. "
             f"The conducted session was anchored at narrative stage {self.conducted_narrative_anchor!r}; do not replay opening or baseline-establishment logic. "
             f"Session progress={progress:.3f}; decision_number={self.conducted_decision_count + 1}."
         )
@@ -4558,6 +5182,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             })
             log(f"CONDUCTED SESSION decision rejected verified={action_verified} error={result.get('error')!r}")
             return
+        self.conducted_recent_adaptations = record_adaptation(recent_adaptations, adaptation_approach, applied_command)
         self.conducted_decision_count += 1
         reason = str(args.get("reason") or "a deliberate change").strip()
         recent_feedback = [
@@ -4579,7 +5204,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "validated_result": result,
         })
         narration_prompt = (
-            "Speak as the session Director in two to four expressive sentences. You have just autonomously applied the validated "
+            "Speak as the session Director at the selected response verbosity; expansive narration may develop three to six sentences. You have just autonomously applied the validated "
             f"Signal Lab decision described as: {reason}. Relate it naturally to the selected narrative beat and recent feedback. "
             "Do not ask permission, mention JSON, numeric control values, tools, safety systems, or claim what the user physically feels."
         )
@@ -4611,8 +5236,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
     def _run_proactive_proposal(self) -> None:
         self.director_thread.generation = self.current_voice_generation()
         try:
-            if self.current_state != "READY":
+            if self.current_state != "READY" or self._awaiting_vector_proposal_reply():
                 return
+            self.reset_action_ledger()
             if self._run_due_brief_control():
                 return
             live = self.live_context()
@@ -4623,6 +5249,14 @@ This personality governs selection, pacing and interpretation—not Vector truth
             if isinstance(timeline, dict) and timeline.get("loaded") and not timeline.get("synced"):
                 # Do not use an unaligned script as justification for a proposal.
                 return
+            if (self.intervention_count >= self.intervention_target
+                    and (self.profile.get('autonomy')=='Delegated' or self.vector_autonomous_active)):
+                recovery=self._execute_due_recovery()
+                if recovery:
+                    self.history.append({'role':'assistant','content':recovery});self.trim_history()
+                    recovery=self._publish_reply(recovery)
+                    self.enqueue_voice(recovery,Timings(),voice_id=self.next_voice_tx('RECOVERY'))
+                    return
             self.set_state("THINKING")
             beat, narrative = self.narrative_context(proactive=True)
             autonomous = bool(getattr(self, "vector_autonomous_active", False)
@@ -4670,7 +5304,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 "If a strong or interesting authored section is about to arrive, you may deliberately defer and briefly say why instead of proposing a change. "
                 "If the next section is steady or repetitive, prefer a contrasting but sensible option such as texture, variation, Moving Focus/Depth Spread, top/bottom focus, a targeted-stroke preset, or a temporary tempo window. For 2x tempo, use only 10-15 seconds when current authored energy is challenging/testing; relaxing/moderate sections can support 30-60 seconds. Half speed may be used as longer relief or contrast. "
                 "Never invent an upcoming rise, transition, focus shift, or dramatic turn that is not present in the supplied timeline. "
-                "For a proactive spoken remark, prefer one or two expressive sentences so it arrives promptly. "
+                "For proactive spoken remarks, follow the selected response verbosity; at expansive verbosity, develop three to six sentences with continuity and variety. "
                 "If proposing, use the exact form 'I propose [one exact change]. Shall I do that?' and name a deterministic dimension and direction/value (for example top intensity up, bottom intensity down, Smooth texture, or Lower Shaft Focus); never ask approval for vague 'more intensity'. "
                 + ("EXPLICIT AUTONOMOUS AUTHORITY IS ACTIVE. Choose exactly ONE useful bounded Vector change now and state it as a short imperative that the deterministic parser can execute, for example 'Set texture to Smooth', 'Set variation to Lively', 'Set top focus to Lower Shaft Focus', or 'Set bottom focus to Prostate Focus'. Do not phrase it as a proposal or question. "
                    "Do not choose stop, resume, or neutral autonomously. All other recognised actions remain inside Vector’s own operator-configured bounds and transition rules. "
@@ -4686,6 +5320,11 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 return
             proposal_cue = has_proposal_cue(reply)
             proposal_action = direct_vector_action(reply, vector_stopped=False) if (proposal_cue or autonomous) else None
+            from gwendolyn_vacuglide import tool_available
+            if proposal_action and not tool_available(self.profile, proposal_action[0]):
+                if self.current_state == "THINKING" and not self._autonomous_interrupted():
+                    self.set_state("READY")
+                return
             if autonomous and proposal_action:
                 forbidden = proposal_action[0] in {"vector_stop", "vector_resume", "vector_neutral"}
                 if forbidden:
@@ -4794,6 +5433,13 @@ This personality governs selection, pacing and interpretation—not Vector truth
     def _sanitize_model_text(text: str) -> str:
         """Remove hidden-reasoning leakage and malformed model artifacts."""
         value = (text or "").strip()
+        # Never interpret native tool syntax embedded in prose as an action.
+        # Complete spans are removed; an unfinished call discards its tail.
+        value = re.sub(r"<\|tool_call>.*?<tool_call\|>", " ", value, flags=re.I | re.S)
+        value = re.sub(r"<\|tool_call\|>.*?<\|/tool_call\|>", " ", value, flags=re.I | re.S)
+        value = re.split(r"<\|tool_call(?:\|)?>", value, flags=re.I)[0]
+        value = re.sub(r"<tool_call\|>|<\|/tool_call\|>", " ", value)
+
         channel_artifacts = re.findall(
             r"<\|channel>|<channel\|>|<\|(?:analysis|assistant|commentary|final|end|endoftext|im_start|im_end)\|?>",
             value,
@@ -4867,7 +5513,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "\n\nANTI-REPETITION MEMORY: Do not reuse the openings, sentence shapes, "
             "metaphors, proposal category, or closing cadence in these recent replies:\n- "
             + "\n- ".join(recent)
-            + "\nAvoid stock scaffolding such as 'Ah, the user', 'But I must say', "
+            + "\nAvoid stock scaffolding such as 'Ah, <name>', 'But I must say', "
               "'I can feel it already', repeated tide/silk imagery, and 'For now' when recently used."
         )
 
@@ -4904,6 +5550,10 @@ This personality governs selection, pacing and interpretation—not Vector truth
     def _near_duplicate_similarity(self, text: str) -> float:
         """Return the strongest recent spoken-reply match for substantial prose."""
         normalized = self._normalized_reply(self._sanitize_model_text(text))
+        if len(normalized) > 40 and any(
+                normalized == self._normalized_reply(previous)
+                for previous in self.recent_spoken_replies[-8:]):
+            return 1.0
         if len(normalized) <= 120:
             return 0.0
         # Whole-reply matching misses a model that has learned one conspicuous
@@ -5054,25 +5704,33 @@ This personality governs selection, pacing and interpretation—not Vector truth
         return value
 
     def _enforce_authoritative_energy(self, text: str) -> str:
-        """Prevent creative direction from contradicting the current script band."""
+        """Keep authored activity separate from the relative energy classification."""
         timeline = self.last_live_state.get("timeline") or {}
-        now = (timeline.get("now") or {}) if isinstance(timeline, dict) else {}
-        energy = str(now.get("energy_band") or "").strip().lower()
-        if energy != "relaxing":
+        if not isinstance(timeline, dict) or not timeline.get('synced'):
             return text
-        contradiction = re.search(
-            r"\b(?:tighter|faster|rising|ramping|surging|spiking|cresting|peaking|"
-            r"challenging|demanding|intensifying|intensity (?:is )?build(?:s|ing)?)\b",
-            text or "",
-            re.I,
-        )
-        if not contradiction:
+        if not (timeline.get('clock_authoritative') or float(timeline.get('sync_confidence') or 0) >= .75):
             return text
-        log(f"TIMELINE GROUNDING replaced reply contradicting authoritative relaxing band: {contradiction.group(0)!r}")
-        return (
-            "The script has eased into a genuine lull, and I’m not going to pretend otherwise. "
-            "Let the softer rhythm settle around you while I watch for the next real change."
-        )
+        if float(timeline.get('media_sample_age_seconds') or 0) > 3:
+            return text
+        now = timeline.get('now') or {}
+        activity = str(now.get('activity') or '').lower()
+        energy = str(now.get('energy_band') or '').lower()
+        pieces = re.split(r'(?<=[.!?])\s+', text or '')
+        corrected=[]
+        for piece in pieces:
+            script_claim = re.search(r'\b(?:script|authored (?:motion|pattern)|funscript)\b', piece, re.I)
+            if script_claim and activity == 'active' and re.search(r'\b(?:lull|motionless|stopped moving|no motion)\b',piece,re.I):
+                corrected.append('The script is still moving through this section.')
+                log('TIMELINE GROUNDING corrected false lull using active motion readback')
+            elif (script_claim and energy == 'relaxing' and activity in ('active','hold','lull')
+                  and re.search(r'\b(?:challenging|testing|high[- ]energy|very intense)\b',piece,re.I)
+                  and not re.search(r'\b(?:not|isn.t|next|later|upcoming|will|could|might)\b',piece,re.I)):
+                corrected.append('The script is relatively gentle here, with movement still present.' if activity=='active'
+                                 else 'The script is relatively gentle here.')
+                log('TIMELINE GROUNDING corrected explicit script energy claim')
+            else:
+                corrected.append(piece)
+        return ' '.join(corrected)
 
     def _ollama_seconds(self, data: Dict[str, Any], key: str) -> float:
         try:
@@ -5218,6 +5876,20 @@ This personality governs selection, pacing and interpretation—not Vector truth
         return ([{"role": "system", "content": "\n\n".join(system_parts)}] if system_parts else []) + non_system
 
     def ollama_chat(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]] = None, phase: str = "turn") -> Dict[str, Any]:
+        if SESSION_MODE == "vector":
+            messages = list(messages) + [{"role":"system","content":
+                "TIMELINE INTERPRETATION: energy_band is a relative energy classification, not an activity flag. "
+                "A relaxing band can have active script motion. Use timeline.now.activity for active/hold/lull; "
+                "never infer a lull, pause, or absence of motion from energy_band alone. "
+                "Current script facts apply to the sampled position; long spoken replies can outlast that section."}]
+            rule = capability_guidance(self.profile)
+            if rule:
+                messages = list(messages) + [{"role": "system", "content": rule}]
+            if tools:
+                from gwendolyn_vacuglide import tool_available
+                tools = [tool for tool in tools
+                         if capability_allowed(self.profile, tool.get("function", {}).get("name", ""))
+                         and tool_available(self.profile, tool.get("function", {}).get("name", ""))]
         backend = self._llm_backend()
         keep_alive = self.cfg.get("ollama_keep_alive", "60m")
         max_predict = {
@@ -5230,6 +5902,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "signal-presence": 240,
             "vector-autonomous-narration": 240,
         }.get(phase, 480)
+        if tuning_value(self.effective_director_profile(), "speech_verbosity", 4) >= 5:
+            if phase in {"proactive", "noop-reroll", "grounding-rewrite", "signal-presence", "vector-autonomous-narration"}:
+                max_predict = 480
         configured_cap = int(self.cfg.get("llm_max_reply_tokens", max_predict))
         if phase in {"signal-json-primary", "signal-json-repair"}:
             # A complete two-lane command is longer than an ordinary short reply.
@@ -5324,7 +5999,10 @@ This personality governs selection, pacing and interpretation—not Vector truth
     @staticmethod
     def _looks_like_approval(text: str) -> bool:
         return bool(re.search(
-            r"\b(?:yes|yeah|yep|absolutely|do it|please do|please proceed|proceed|go ahead|let(?:'|’)s do (?:it|that)|that (?:sounds|seems) like a (?:good|great|nice|lovely|wonderful|excellent|perfect) idea|that would be (?:good|great|nice|lovely|wonderful)|sounds (?:really |very )?(?:good|great|fabulous|lovely|nice|wonderful|excellent|perfect|tempting|delicious)|i(?:'|’)m ready)\b",
+            r"\b(?:yes|yeah|yep|absolutely|do it|please do|please proceed|proceed|go ahead|let(?:'|’)s do (?:it|that)|"
+            r"(?:let(?:'|’)s |please )?go with (?:the )?(?:first|second|former|latter|that|this|it|one)|"
+            r"(?:the )?(?:first|second|former|latter)(?: one| option)?(?:[\s,]+please)?|"
+            r"(?:that )?(?:sounds|seems) like a (?:good|great|nice|lovely|wonderful|excellent|perfect) idea|that would be (?:good|great|nice|lovely|wonderful)|sounds (?:really |very )?(?:good|great|fabulous|lovely|nice|wonderful|excellent|perfect|tempting|delicious)|i(?:'|’)m ready)\b",
             text or "", re.I))
 
     @staticmethod
@@ -5336,10 +6014,18 @@ This personality governs selection, pacing and interpretation—not Vector truth
             text or "", re.I))
 
     @staticmethod
+    def _is_standalone_change_praise(text: str) -> bool:
+        """Recognize praise for a completed change without consuming mixed requests."""
+        return bool(re.fullmatch(
+            r"\s*(?:(?:that(?:['’]s| is)|thars|that was|this(?:['’]s| is)|it(?:['’]s| is))\s+)?"
+            r"(?:a\s+)?(?:(?:really|very)\s+)?(?:nice|good|great|lovely|excellent)\s+change[.!\s]*",
+            text or "", re.I))
+
+    @staticmethod
     def _looks_like_finish_request(text: str) -> bool:
         t = text or ""
         return bool(
-            re.search(r"\b(?:thank you|thanks)\b.{0,50}\b(?:for (?:the|this|our) session|for today|gwendolyn)\b", t, re.I)
+            re.search(r"\b(?:thank you|thanks)\b.{0,50}\b(?:for (?:the|this|our) session|for today|for tonight)\b", t, re.I)  # 2026-12-01: thanks by name alone is not a goodbye
             or re.search(r"\b(?:finish|end|close|wrap up)\s+(?:the|this|our)?\s*session\b", t, re.I)
             or re.search(r"\b(?:that(?:'|’)s|that is) (?:enough|all) for (?:today|tonight)\b", t, re.I)
             or re.search(r"\b(?:i(?:'|’)ll|i will) see you (?:later|next time|tomorrow)\b", t, re.I)
@@ -5352,13 +6038,26 @@ This personality governs selection, pacing and interpretation—not Vector truth
     def _looks_like_rejection(text: str) -> bool:
         return bool(re.search(r"\b(?:no|nope|not yet|keep going|continue|carry on|don(?:'|’)t|do not)\b", text or "", re.I))
 
-    def _emit_local_turn(self, user_text: str, reply: str, timings: Timings, voice_prefix: str = "TURN") -> None:
+    def _emit_local_turn(self, user_text: str, reply: str, timings: Timings, voice_prefix: str = "TURN",
+                         *, include_pending: bool = True) -> None:
         """Record and speak a deterministic conversational turn without calling the LLM."""
         timings.llm_done = time.perf_counter()
         self.history.append({"role":"user", "content":user_text})
         self.history.append({"role":"assistant", "content":reply})
         self.trim_history()
-        reply = self._publish_reply(reply)
+        if voice_prefix.startswith("VACUGLIDE"):
+            from gwendolyn_vacuglide import publish_verified_reply
+            reply = publish_verified_reply(self, reply)
+        elif include_pending:
+            reply = self._publish_reply(reply)
+        else:
+            # Reply hooks share the single-argument publication interface.
+            previous = getattr(self.director_thread, "omit_pending_reply", False)
+            self.director_thread.omit_pending_reply = True
+            try:
+                reply = self._publish_reply(reply)
+            finally:
+                self.director_thread.omit_pending_reply = previous
         self.enqueue_voice(reply, timings, voice_id=self.next_voice_tx(voice_prefix))
 
     def _handle_hermes_export(self, text: str, timings: Timings, reply_prefix: str = "",
@@ -5470,6 +6169,32 @@ This personality governs selection, pacing and interpretation—not Vector truth
         if export_requested:
             return self._handle_hermes_export(text, timings, reply_prefix=prefix)
         self._emit_local_turn(text, prefix, timings, "SIGNAL-STOP")
+        return True
+
+    def _announce_vacuglide_feedback(self) -> None:
+        reply = getattr(self, "_vacuglide_feedback", None)
+        if not reply or self.current_state != "READY" or self.recording:
+            return
+        self._vacuglide_feedback = None
+        self.history.append({"role": "assistant", "content": reply})
+        self.trim_history()
+        reply = self._publish_reply(reply)
+        self.enqueue_voice(reply, Timings(), voice_id=self.next_voice_tx("VACUGLIDE"))
+
+    def _handle_vacuglide_command(self, text: str, timings: Timings) -> bool:
+        if SESSION_MODE != "vector":
+            return False
+        from gwendolyn_vacuglide import command_from_text, run_command, trial_followup
+        command = command_from_text(text)
+        if command is None:
+            reply = trial_followup(self, text)
+            if reply is None:
+                return False
+            self.set_state("THINKING")
+        else:
+            self.set_state("THINKING")
+            reply = run_command(self, *command)
+        self._emit_local_turn(text, reply, timings, "VACUGLIDE")
         return True
 
     def _handle_global_vector_shutdown(self, text: str, timings: Timings) -> bool:
@@ -5610,21 +6335,113 @@ This personality governs selection, pacing and interpretation—not Vector truth
     def _contains_unexecuted_action_claim(text: str) -> bool:
         t = (text or "").lower()
         patterns = [
-            r"\b(?:i(?:'|’)ll|i will|i shall(?: now)?|let me|i(?:'|’)m going to|i am going to)\b.{0,100}\b(?:change|adjust|tighten|narrow|widen|increase|decrease|raise|lower|shift|set|switch|slow|speed|double|halve|reduce|restore|amplify|intensify|deepen|heighten|elevate|dial back)\b",
-            r"\b(?:done|completed)\b.{0,100}\b(?:changed|adjusted|tightened|narrowed|widened|increased|decreased|raised|lowered|shifted|set|switched|slowed|sped|doubled|halved|reduced|restored|amplified)\b",
-            r"\bi(?:'|’)ve\b.{0,100}\b(?:changed|adjusted|tightened|narrowed|widened|increased|decreased|raised|lowered|shifted|set|switched|slowed|sped|doubled|halved|reduced|restored|amplified)\b",
+            r"\b(?:i(?:'|’)ll|i will|i shall(?: now)?|let me|let(?:'|’)s|i want to|i(?:'|’)m going to|i am going to)\b.{0,100}\b(?:change|adjust|tighten|narrow|widen|increase|decrease|raise|lower|push|pull|shift|set|switch|slow|speed|smooth|roughen|sharpen|soften|broaden|quicken|focus|double|halve|reduce|restore|amplify|intensify|deepen|heighten|elevate|dial back|bring|add)\b",
+            r"\b(?:consider it|that(?:'|’)s|that is) done\b",
+            r"\b(?:done|completed)\b.{0,100}\b(?:added|introduced|changed|adjusted|tightened|narrowed|widened|increased|decreased|raised|lowered|shifted|set|switched|slowed|sped|smoothed|roughened|sharpened|softened|broadened|quickened|focused|deepened|doubled|halved|reduced|restored|amplified)\b",
+            r"\bi(?:'|’)ve\b.{0,100}\b(?:added|introduced|changed|adjusted|tightened|narrowed|widened|increased|decreased|raised|lowered|shifted|set|switched|slowed|sped|smoothed|roughened|sharpened|softened|broadened|quickened|focused|deepened|doubled|halved|reduced|restored|amplified)\b",
             r"\b(?:vector is|the vector is)\b.{0,60}\b(?:now|no longer)\b",
-            r"\b(?:i(?:'|’)m|i am) (?:shifting|changing|moving|setting|switching|raising|lowering|increasing|decreasing)\b",
+            r"\b(?:i(?:'|’)m|i am) (?:shifting|changing|moving|setting|switching|raising|lowering|increasing|decreasing|smoothing|roughening|sharpening|softening|broadening|narrowing|quickening|slowing|speeding|focusing|deepening|intensifying|easing)\b",
             r"\bi have (?:adjusted|changed|shifted|moved|set|switched|raised|lowered|increased|decreased)\b",
             r"\bthe change is (?:immediate|already|now|complete)\b",
             r"\b(?:the|that) shift (?:away from|from|to)\b.{0,100}\b(?:glans|shaft|root|prostate|anal|perineum|focus)\b",
             r"\bit(?:'|’)s working exactly as intended\b.{0,120}\b(?:shaft|glans|root|prostate|focus|texture|variation)\b",
-            r"\b(?:left|right|stairway|moaner|lane|channel|signal|rhythm|pulse)\b.{0,100}\b(?:locked|matched|synced|synchroni[sz]ed|glued)\b.{0,80}\b(?:heart|heartbeat|heart rate|pulse)\b",
+            r"\b(?:left|rightlane|channel|signal|rhythm|pulse)\b.{0,100}\b(?:locked|matched|synced|synchroni[sz]ed|glued)\b.{0,80}\b(?:heart|heartbeat|heart rate|pulse)\b",
             r"\b(?:locked|matched|synced|synchroni[sz]ed|glued)\b.{0,80}\b(?:to|with)\b.{0,30}\b(?:heart|heartbeat|heart rate|pulse)\b",
             r"\b(?:both|the) (?:lanes?|electrodes?|signals?) (?:are|is) (?:now )?(?:at|on|down|up|neutral|stopped|lower|higher|gentler|softer|milder|stronger|weaker)\b",
             r"\b(?:the )?(?:signal|output) (?:is|has been) (?:now )?(?:neutral|stopped|lowered|reduced|raised|increased|gentler|softer|stronger|weaker)\b",
+            r"\b(?:signal|lane|channel|grain|texture|pulse|rhythm|movement|volume|intensity|carrier|vibration)\b.{0,45}\b(?:is|are)\s+(?:now\s+)?(?:tightening|loosening|deepening|heightening|increasing|decreasing|rising|falling|swelling|sharpening|softening|smoothing|roughening|quickening|slowing|strengthening|weakening|growing|fading|moving|shifting|changing|blooming)\b",
+            r"\b(?:that|the|this)\s+(?:shift|change|increase|decrease|adjustment|transition)\b",
+            r"\b(?:increased|decreased|raised|lowered|deepened|heightened|sharpened|softened|roughened|smoothed)\s+(?:volume|intensity|carrier|frequency|texture|vibration|pulse|rhythm|movement)\b",
         ]
         return any(re.search(p, t, re.I | re.S) for p in patterns)
+
+    def _planned_conducted_signal_action(self, narration: str,
+                                         snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        """Translate one announced Conducted Session change into a bounded post-speech action."""
+        if SESSION_MODE != "signal_lab" or not self.conducted_session_active or self.conducted_session_held:
+            return {}
+        text = (narration or "").lower()
+        announces_change = bool(re.search(
+            r"\b(?:i(?:'|’)ll|i will|let me|let(?:'|’)s|i want to|i(?:'|’)m going to|now|"
+            r"tightening|loosening|deepening|heightening|increasing|decreasing|swelling|"
+            r"sharpening|softening|smoothing|roughening|quickening|slowing|adding|bring)\b",
+            text, re.I,
+        ))
+        if not announces_change:
+            return {}
+
+        lanes = {
+            lane: _signal_semantic_baseline(snapshot, lane)
+            for lane in ("left", "right")
+        }
+        target_lanes = ("left", "right")
+        if re.search(r"\b(?:left)\b", text) and not re.search(r"\b(?:right|both)\b", text):
+            target_lanes = ("left",)
+        elif re.search(r"\b(?:right)\b", text) and not re.search(r"\b(?:left|both)\b", text):
+            target_lanes = ("right",)
+
+        key = ""
+        delta = 0.0
+        if re.search(r"\bsecondary\b.{0,45}\b(?:vibration|pulse|rhythm|layer|movement)\b|\bextra layer\b", text, re.I):
+            key = "secondary_depth"
+            delta = -10.0 if re.search(r"\b(?:reduce|decrease|lower|ease|soften|weaken|less)\b", text) else 10.0
+        elif re.search(r"\b(?:intensity|volume|level|swelling|blooming|stronger|weaker)\b", text, re.I):
+            key = "intensity"
+            delta = -10.0 if re.search(r"\b(?:reduce|decrease|lower|ease|soften|weaken|less|quieter)\b", text) else 10.0
+        elif re.search(r"\b(?:texture|grain|pebbled|rough|smooth|sharp|soft|silk)\w*\b", text, re.I):
+            key = "texture"
+            delta = 10.0 if re.search(r"\b(?:smooth|soft|silk)\w*\b", text) else -10.0
+        elif re.search(r"\b(?:vibration|pulse|rhythm|movement)\b", text, re.I):
+            if re.search(r"\b(?:speed|rate|quick|slow|faster|slower)\w*\b", text):
+                key = "vibration_rate"
+                delta = -10.0 if re.search(r"\b(?:slow|slower)\w*\b", text) else 10.0
+            else:
+                key = "vibration_depth"
+                delta = -10.0 if re.search(r"\b(?:reduce|decrease|lower|ease|soften|weaken|less)\b", text) else 10.0
+        if not key:
+            return {}
+
+        before = {lane: float(lanes[lane].get(key) or 0.0) for lane in target_lanes}
+        for lane in target_lanes:
+            lanes[lane][key] = min(100.0, max(0.0, before[lane] + delta))
+        if all(abs(float(lanes[lane][key]) - before[lane]) < 0.001 for lane in target_lanes):
+            return {}
+        preset = (snapshot or {}).get("active_preset") or {}
+        transition = min(
+            float(preset.get("transition_max_seconds") or 15.0),
+            max(float(preset.get("transition_min_seconds") or 5.0), 8.0),
+        )
+        design = {
+            "left": lanes["left"], "right": lanes["right"],
+            "transition_seconds": transition,
+            "reason": f"Conducted Session advance announcement: {key} {delta:+.0f}",
+        }
+        return bound_signal_lab_step(design, snapshot)
+
+    def _execute_announced_signal_action(self, voice_id: str, generation: int,
+                                         args: Dict[str, Any]) -> None:
+        """Apply an announced change after uninterrupted playback, then verify it."""
+        if (not args or generation != self.current_voice_generation()
+                or SESSION_MODE != "signal_lab" or not self.conducted_session_active
+                or self.conducted_session_held):
+            log(f"CONDUCTED ANNOUNCEMENT action cancelled voice={voice_id} before apply")
+            return
+        result = self.execute_tool("signal_lab_apply", args)
+        verified = self._verified_control("signal_lab_apply", args, result)
+        self._journal_event("conducted_announced_change_applied" if verified else "conducted_announced_change_failed", {
+            "voice_id": voice_id,
+            "announced_before_apply": True,
+            "requested_command": args,
+            "result": result,
+        })
+        if verified:
+            self.last_conducted_decision_at = time.monotonic()
+            self.conducted_decision_count += 1
+            log(f"CONDUCTED ANNOUNCEMENT verified after speech voice={voice_id} decision={self.conducted_decision_count}")
+        else:
+            log(f"CONDUCTED ANNOUNCEMENT failed verification after speech voice={voice_id}")
+            correction = "That change didn’t take, so the signal is still at its last verified state."
+            self.enqueue_voice(correction, Timings(), voice_id=self.next_voice_tx("CONDUCT-FAIL"))
 
     @staticmethod
     def _contains_unsupported_biometric_claim(text: str) -> bool:
@@ -5677,6 +6494,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
             candidates.append(("vector_set_texture", {"texture": value}))
         for value in ("Subtle", "Normal", "Lively"):
             candidates.append(("vector_set_variation", {"variation": value}))
+        for value in ("Balanced Classic", "Contrary Motion", "Call & Response", "Anchored Groove"):
+            candidates.append(("vector_set_symphony_mix", {"symphony_mix": value}))
         for value in ("Glans Focus", "Shaft Focus", "Lower Shaft Focus", "Root Focus", "Top Full"):
             candidates.append(("vector_set_top_focus", {"top_focus": value}))
         for value in ("Prostate Focus", "Anal Focus", "Perineum Focus", "Bottom Full"):
@@ -5686,7 +6505,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
         for action in candidates:
             name, args = action
             label = f"{name}:{json.dumps(args, ensure_ascii=False, sort_keys=True)}"
-            if label in recent or self._action_is_noop(name, args):
+            from gwendolyn_vacuglide import tool_available
+            if not tool_available(self.profile, name) or label in recent or self._action_is_noop(name, args):
                 continue
             eligible.append(action)
         if not eligible:
@@ -5741,9 +6561,13 @@ This personality governs selection, pacing and interpretation—not Vector truth
         if len(preserved) >= 40 and not self._contains_unexecuted_action_claim(preserved):
             log("GROUNDING preserved non-mechanical draft sentences after rewrite failure")
             return preserved
-        return "Mm. I’ll let that idea hang in the air for a moment and see where the session takes us."
+        log("GROUNDING immersion rewrite exhausted; using rotating state-aware fallback")
+        return self._next_repetition_fallback()
 
     def _safe_proposal_phrase(self, action: Optional[Tuple[str, Dict[str, Any]]]) -> str:
+        from gwendolyn_vacuglide import tool_available
+        if action and not tool_available(self.profile, action[0]):
+            return "I'll leave the current settings as they are."
         if not action:
             return "How about I choose a different direction for the next move?"
         name, args = action
@@ -5755,6 +6579,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
             return f"How about I make the texture {args.get('texture')}?"
         if name == "vector_set_variation":
             return f"How about I shift the variation to {args.get('variation')}?"
+        if name == "vector_set_symphony_mix":
+            return f"How about I shift the symphony mix to {args.get('symphony_mix')}?"
         if name == "vector_set_targeting":
             label = str(args.get('preset') or '').replace('_', ' ')
             return f"How about I try the {label} targeting pattern?"
@@ -5796,6 +6622,10 @@ This personality governs selection, pacing and interpretation—not Vector truth
             if item.get("result", {}).get("noop"):
                 return f"The variation is already {args.get('variation')}, so I’ve left it there."
             return f"Done. I’ve changed the variation to {args.get('variation')}."
+        if name == "vector_set_symphony_mix":
+            if item.get("result", {}).get("noop"):
+                return f"The symphony mix is already {args.get('symphony_mix')}, so I’ve left it there."
+            return f"Done. I’ve changed the symphony mix to {args.get('symphony_mix')}."
         if name == "vector_set_top_focus":
             if item.get("result", {}).get("noop"):
                 return f"The top focus is already at {args.get('top_focus')}, so I’ve left it there."
@@ -5833,6 +6663,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
             label = preset.replace("_", " ")
             return f"Done. I’ve applied the {label} targeting preset; the bottom focus remains {focus}."
         if name == "vector_tempo_window":
+            if float(args.get('scale', 1.0)) == 1.0:
+                return "Done. I’ve restored the authored tempo and kept the other modifiers unchanged."
             return f"Done. Tempo is at {float(args.get('scale', 1.0)):.1f}× for {int(args.get('duration_seconds', 0))} seconds, then Vector will restore the authored pace."
         if name == "vector_restore_modifiers":
             return "Done. I’ve restored the authored targeting and tempo."
@@ -5853,7 +6685,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             lt = level(left.get("texture"), 35, 65, "rougher", "balanced", "smoother")
             rt = level(right.get("texture"), 35, 65, "rougher", "balanced", "smoother")
             if li != ri or lt != rt:
-                return (f"Done. I’ve set the Stairway {li} and {lt}, while the Moaner is {ri} and {rt}. "
+                return (f"Done. I’ve set the left lane {li} and {lt}, while the right lane is {ri} and {rt}. "
                         "Signal Lab will introduce the character changes one at a time and bring intensity in last.")
             vibration = level((float(left.get("vibration_depth", 0)) + float(right.get("vibration_depth", 0))) / 2,
                               35, 65, "light", "defined", "deep")
@@ -5921,8 +6753,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 if audible else "The headphone monitor is not currently audible."
             )
             return (
-                f"The live Signal Lab state is: {lane('Stairway', left)}. "
-                f"{lane('Moaner', right)}. Playback is {playback} at {position} of {duration} seconds. "
+                f"The live Signal Lab state is: {lane('Left lane', left)}. "
+                f"{lane('Right lane', right)}. Playback is {playback} at {position} of {duration} seconds. "
                 f"{monitor_text} Physical output remains disabled."
             )
         return "Done. The Vector change executed successfully."
@@ -5945,7 +6777,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
         return "No recent validated Signal Lab change record is available."
 
     def _authoritative_signal_time_reply(self, text: str) -> str:
-        if SESSION_MODE != "signal_lab" or not self.conducted_session_ends_at:
+        if SESSION_MODE != "signal_lab" or not (self.conducted_session_ends_at or self.conducted_session_active):
             return ""
         if not re.search(
             r"\b(?:how (?:long|much time)|time (?:left|remaining)|elapsed time|session (?:time|duration)|"
@@ -5956,6 +6788,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
             re.I,
         ):
             return ""
+        if self.conducted_session_active and not self.conducted_session_ends_at:
+            elapsed = max(0.0, time.monotonic() - self.conducted_session_started_at)
+            return f"Autonomous Signal Lab has been active for {elapsed / 60.0:.1f} minutes. There is no timed ending; it continues until you ask me to hold or stop."
         configured = self.conducted_session_duration_minutes or max(
             1.0, (self.conducted_session_ends_at - self.conductor.started_at) / 60.0
         )
@@ -5979,9 +6814,28 @@ This personality governs selection, pacing and interpretation—not Vector truth
 
     def handle_text(self, text: str, timings: Optional[Timings] = None) -> None:
         timings = timings or Timings()
+        # Explicit media opening owns its own task and real Windows receipt.
+        if not hasattr(self, "media_conversation"):
+            self.media_conversation = MediaConversation()
+        if self.media_conversation.accepts(text):
+            def media_reply():
+                reply = self.media_conversation.answer(text, lambda messages, tools, phase: make_local_chat(self.cfg)(messages, tools, phase))
+                self._emit_local_turn(text, reply, timings, "MEDIA-OPEN")
+            threading.Thread(target=media_reply, daemon=True, name="GwendolynMediaOpen").start()
+            return
+        # Search owns an independent conversational task, never conductor dispatch.
+        if not hasattr(self, "web_search_conversation"):
+            self.web_search_conversation = SearchConversation()
+        if self.web_search_conversation.accepts(text):
+            def search_reply():
+                reply = self.web_search_conversation.answer(text, lambda messages, tools, phase: make_local_chat(self.cfg)(messages, tools, phase))
+                self._emit_local_turn(text, reply, timings, "WEB-SEARCH")
+            threading.Thread(target=search_reply, daemon=True, name="GwendolynWebSearch").start()
+            return
         self.director_thread.allow_raw_signal_telemetry = bool(
             SESSION_MODE == "signal_lab" and asks_for_raw_signal_telemetry(text)
         )
+        self.continuity_user(text)
         turn_now = time.monotonic()
         self.last_conversation_activity_at = turn_now
         if self.sensor_pending_feedback:
@@ -5995,15 +6849,27 @@ This personality governs selection, pacing and interpretation—not Vector truth
         if SESSION_MODE == "signal_lab":
             self.signal_user_revision += 1
             if self.conducted_session_active:
-                priority_seconds = max(120.0, float(self.cfg.get("conducted_user_priority_seconds", 180.0)))
+                # Give an in-flight decision time to notice the new user turn,
+                # without postponing autonomy for minutes after every sentence.
+                priority_seconds = max(5.0, float(self.cfg.get("conducted_user_priority_seconds", 10.0)))
                 self.conducted_user_priority_until = turn_now + priority_seconds
-                self.last_conducted_decision_at = turn_now
                 log(f"CONDUCTED SESSION user priority for {priority_seconds:.0f}s revision={self.signal_user_revision}")
+        if SESSION_MODE == "vector":
+            from gwendolyn_vacuglide_conductor import conducted_command
+            conducted_reply = conducted_command(self, text)
+            if conducted_reply is not None:
+                self.set_state("THINKING")
+                self._emit_local_turn(text, conducted_reply, timings, "VACUGLIDE-CONDUCTED")
+                return
+        if self._handle_vacuglide_command(text, timings):
+            return
         if self._handle_global_vector_shutdown(text, timings):
             return
         if self._handle_global_signal_lab_shutdown(text, timings):
             return
         if self._handle_hermes_export(text, timings):
+            return
+        if self._handle_modulation_command(text, timings):
             return
         if self._handle_conducted_session_command(text, timings):
             return
@@ -6020,25 +6886,36 @@ This personality governs selection, pacing and interpretation—not Vector truth
             return
         if self._handle_vector_autonomous_command(text, timings):
             return
+        if self._handle_signal_lab_heart_query(text, timings):
+            return
         if self._handle_vector_heart_query(text, timings):
+            return
+        if self._handle_continuity_command(text, timings):
             return
         if self._handle_memory_command(text, timings):
             return
         if self._handle_session_finish(text, timings):
+            return
+        if SESSION_MODE == "vector" and self._is_standalone_change_praise(text):
+            self.observe_preference_evidence(text)
+            self._emit_local_turn(text, "Glad you like it. Let’s stay with it for a bit.",
+                                  timings, "VECTOR-FEEDBACK", include_pending=False)
             return
         if re.search(r"\b(?:leave it|leave things|not yet|give me (?:a|a few|few) minutes|later for now)\b", text, re.I):
             interval = self.proactive_interval_seconds()
             if interval:
                 self.proactive_snooze_until = time.monotonic() + interval
                 log(f"PROACTIVE snoozed for {int(interval)}s by user phrase")
+        conversation_only=bool(getattr(getattr(self,'dialogue_thread',None),'conversation_only',False))
         approval_of_signal_proposal = bool(
             SESSION_MODE == "signal_lab"
+            and not self.conducted_session_active
             and self._looks_like_approval(text)
             and self.pending_signal_lab_proposal
         )
         approval_of_pending = bool(
             SESSION_MODE == "vector"
-            and self._looks_like_approval(text)
+            and (getattr(self.dialogue_thread,'approval',False) if hasattr(self,'dialogue_thread') else self._looks_like_approval(text))
             and self.pending_proposal_text
         )
         pending_before_turn = (
@@ -6047,6 +6924,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
         )
         pending_action_before_turn = self.pending_proposal_action if approval_of_pending else None
         self.reset_action_ledger()
+        post_voice_signal_action: Dict[str, Any] = {}
         try:
             self.set_state("THINKING")
             timings.llm_start = time.perf_counter()
@@ -6078,7 +6956,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             vector_stopped = str(self.last_live_state.get("engine_state", "")).lower() == "stopped"
             # Explicit Signal Lab language belongs to the offline two-lane tools.
             # Never allow legacy anatomical/intensity shortcuts (for example
-            # "more on the Moaner") to turn it into a Vector spatial-gain action.
+            # "more on the bottom") to turn it into a Vector spatial-gain action.
             signal_context_active = SESSION_MODE == "signal_lab"
             positive_signal_feedback = bool(
                 signal_context_active
@@ -6119,6 +6997,13 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 direct_signal_heart_tempo_action(f"{pending_before_turn} {text}")
                 if SESSION_MODE == "signal_lab" else None
             )
+            heart_tempo_unavailable = bool(
+                heart_tempo_direct
+                and str(heart_tempo_direct[1].get("mode") or "").lower() != "off"
+                and not bool(((signal_snapshot or {}).get("heart_tempo") or {}).get("fresh"))
+            )
+            if heart_tempo_unavailable:
+                heart_tempo_direct = None
             signal_relief_direct = (
                 deterministic_signal_relief(signal_snapshot, text)
                 if SESSION_MODE == "signal_lab" else {}
@@ -6132,13 +7017,13 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 and signal_control_cue
                 and re.search(
                     r"\b(?:intensity|volume|texture|smooth|rough|frequency|carrier|vibration|modulation|"
-                    r"left|right|other lane|both|electrode|stairway|moaner|signal|wave|stronger|weaker|gentler|softer|milder|"
+                    r"left|right|other lane|both|electrodesignal|wave|stronger|weaker|gentler|softer|milder|"
                     r"increase|decrease|reduce|raise|lower|pull (?:it |both )?down|turn (?:it |both )?down|back off|ease)\w*\b",
                     text,
                     re.I,
                 )
             )
-            signal_request = explicit_signal_request or sticky_signal_control
+            signal_request = (explicit_signal_request or sticky_signal_control) and not conversation_only
             signal_state_question = bool(
                 signal_context_active
                 and (asks_what_changed_in_signal(text)
@@ -6163,7 +7048,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             direct = heart_tempo_direct or (
                 ("signal_lab_apply", signal_relief_direct) if signal_relief_direct else None
             ) or (
-                None if SESSION_MODE == "signal_lab" or signal_request else (
+                None if SESSION_MODE == "signal_lab" or signal_request or conversation_only else (
                     pending_action_before_turn
                     or self._delegated_surprise_action(text)
                     or direct_vector_action(text, vector_stopped=vector_stopped)
@@ -6176,24 +7061,42 @@ This personality governs selection, pacing and interpretation—not Vector truth
             # triggers one deterministic recovery before Qwen can invent another
             # excursion. Explicit user Vector commands and proposal approvals still
             # take priority over automatic recovery.
-            if SESSION_MODE == "vector" and not direct and self.intervention_count >= self.intervention_target:
+            if SESSION_MODE == "vector" and not conversation_only and not direct and self.intervention_count >= self.intervention_target:
                 if self._looks_like_positive_feedback(text):
                     positive_hold = max(0.0, float(self.cfg.get("state_arc_positive_feedback_hold_seconds", 120.0)))
                     self.recovery_snooze_until = max(self.recovery_snooze_until, time.monotonic() + positive_hold)
                     log(f"STATE ARC recovery extended by positive feedback for {positive_hold:.0f}s")
                 recovery_reply = self._execute_due_recovery()
                 if recovery_reply:
-                    timings.llm_done = time.perf_counter()
-                    self.history.append(user_msg)
-                    self.history.append({"role":"assistant","content":recovery_reply})
-                    self.trim_history()
+                    # Recovery is controller housekeeping, not the answer to the
+                    # user's contribution. Continue the same turn without another
+                    # action pass or an early spoken receipt.
+                    base_messages.insert(1, {"role":"system","content":
+                        "BACKGROUND VECTOR RECOVERY completed during this turn. "
+                        "Confirmed controller receipt: " + recovery_reply +
+                        "\nThis is context, not the user's request. Answer the latest user contribution "
+                        "and continue the conversation in character. Do not substitute a setting receipt, "
+                        "say 'Done', ask the same question again, or propose another control change. "
+                        "Do not claim any action beyond this receipt. All normal grounding rules still apply."})
+                    # Replace the pre-recovery state in the prompt with its fresh readback.
+                    base_messages[0] = {"role":"system","content":
+                        system.replace(live_heading + live, live_heading +
+                                       json.dumps(self.last_live_state, ensure_ascii=False))}
                     self._record_narrative_beat("relief")
-                    recovery_reply = self._publish_reply(recovery_reply)
-                    self.enqueue_voice(recovery_reply, timings, voice_id=self.next_voice_tx("RECOVERY"))
-                    return
+                    log("STATE ARC recovery completed; continuing user conversation")
             tool_calls = []
             assistant_first: Dict[str, Any] = {"role":"assistant","content":""}
-            if direct:
+            if heart_tempo_unavailable:
+                assistant_first = {
+                    "role": "assistant",
+                    "content": (
+                        "I don’t have a fresh Heart Phase reading, so I’ve left the current Signal Lab state unchanged. "
+                        "Once live heart telemetry returns, I can apply that tempo relationship."
+                    ),
+                }
+                tool_calls = []
+                log("SIGNAL LAB heart-tempo request held because telemetry is not fresh")
+            elif direct:
                 name, args = direct
                 tool_calls = [{"type":"function","function":{"name":name,"arguments":args}}]
                 assistant_first["tool_calls"] = tool_calls
@@ -6224,7 +7127,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
                             "Return ONLY one JSON object, with no markdown or prose. It must have left and right objects containing intensity, texture, vibration_rate, vibration_depth, secondary_rate, secondary_depth, and modulation, all numeric 0-100; plus numeric transition_seconds from 5-15 and a short reason string. SEMANTICS: texture 0=rough/low carrier, 50=balanced, 100=smooth/high carrier; vibration_rate is primary tapping speed; vibration_depth is primary pulse strength; secondary_rate/depth add a second beating or buzzing relationship; modulation is FM movement; intensity is level, never quality. EDIT RULE: preserve every current value not explicitly requested by the user. A request to change texture must not alter intensity, vibration or modulation. Choose a new full state only when the request explicitly asks to create or surprise. The transition is performed one perceptual parameter at a time, with intensity last."},
                         {"role":"system","content":"CURRENT SIGNAL LAB STATE:\n" + live},
                         {"role":"user","content": str(
-                            (pending_before_turn + "\nthe user approved this proposal: " + text)
+                            (pending_before_turn + "\nThe user approved this proposal: " + text)
                             if approval_of_signal_proposal else
                             (text or "Design and apply a contrasting two-lane Signal Lab state.")
                         )},
@@ -6261,6 +7164,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
                             designed_args = preserve_unrequested_signal_dimensions(
                                 designed_args, signal_snapshot, text
                             )
+                            designed_args = enforce_requested_signal_change(
+                                designed_args, signal_snapshot, text
+                            )
                             designed_args = bound_signal_lab_step(designed_args, signal_snapshot)
                         except Exception:
                             pass
@@ -6268,18 +7174,32 @@ This personality governs selection, pacing and interpretation—not Vector truth
                         assistant_first = {"role":"assistant","content":"","tool_calls":tool_calls}
                     log("SIGNAL LAB primary JSON design complete" if signal_lab_apply_args_complete(designed_args) else "SIGNAL LAB primary JSON design incomplete")
                 else:
-                    routed_tools = select_tools_for_turn(text, pending_before_turn) if SESSION_MODE == "vector" else []
+                    routed_tools = select_tools_for_turn(text, pending_before_turn) if SESSION_MODE == "vector" and not conversation_only else []
                     route_names = [item.get("function", {}).get("name") for item in routed_tools]
                     if routed_tools:
                         log(f"OLLAMA ROUTE vector-intent tools={len(routed_tools)} names={route_names}")
                     else:
                         log("OLLAMA ROUTE conversational tools=0")
                         context_rule = (
-                            "SIGNAL LAB CONTEXT: Continue discussing the current Signal Lab session. Do not propose, imply, or capture any Vector change unless the user explicitly names Vector."
+                            (
+                                "ACTIVE CONDUCTED SESSION: Continue the conversation using only the verified live Signal Lab state. "
+                                "Do not ask permission for bounded Signal Lab changes; the initial session consent already authorizes the autonomous conductor. "
+                                "Do not propose or announce a future control action in this conversational turn. The conductor will independently apply, verify, and then narrate its next change. "
+                                "Do not propose, imply, or capture any Vector change unless the user explicitly names Vector."
+                                if self.conducted_session_active else
+                                "SIGNAL LAB CONTEXT: Continue discussing the current Signal Lab session. Do not propose, imply, or capture any Vector change unless the user explicitly names Vector. "
+                                "You may propose a Signal Lab change, but state it as a proposal and ask whether the user wants it applied. Never say 'I'm going to', 'I'll change', or 'let me adjust' when no Signal Lab action executes in this turn."
+                            )
                             if signal_context_active else
-                            "CONVERSATION-ONLY TURN: You have no Vector action tools in this turn. You may observe, discuss, tease, or PROPOSE a future change, but you MUST NOT say or imply that you are changing Vector now. Do not use execution language such as 'I'll adjust', 'let me change', 'I've shifted', or describe a new Vector state as if it happened. If you want a change, phrase it as a proposal and ask the user whether they want it."
+                            "CONVERSATION-ONLY TURN: You have no Vector action tools in this turn. You may observe, discuss, tease, or PROPOSE a future change, but you MUST NOT say or imply that you are changing Vector now. Do not use execution language such as 'I'll adjust', 'let me change', 'I've shifted', or describe a new Vector state as if it happened. If you want a change, phrase it as a proposal and ask the user whether he wants it."
                         )
                         base_messages.insert(1, {"role":"system","content":context_rule})
+                    approved_memory = getattr(self, "desk_creative_memory", None)
+                    if (approved_memory and not routed_tools and not pending_before_turn
+                            and not self.conducted_session_active):
+                        context = approved_memory.context(text)
+                        if context:
+                            base_messages[0] = dict(base_messages[0], content=base_messages[0]["content"] + context)
                     assistant_first = self.ollama_chat(base_messages, routed_tools or None, phase="first-pass")
                     tool_calls = assistant_first.get("tool_calls") or []
 
@@ -6296,6 +7216,11 @@ This personality governs selection, pacing and interpretation—not Vector truth
                     _a0 = time.perf_counter()
                     result = self.execute_tool(name, args)
                     timings.action_seconds += time.perf_counter() - _a0
+                    if (SESSION_MODE == "signal_lab" and result.get("ok")
+                            and name in {"signal_lab_apply", "signal_lab_heart_tempo", "signal_lab_neutral"}):
+                        # A verified operator-requested control change becomes
+                        # the new scheduling anchor. Conversation alone does not.
+                        self.last_conducted_decision_at = time.monotonic()
                     narration_result = self.narration_tool_result(name, args, result)
                     follow_messages.append({"role":"tool","tool_name":name,"content":json.dumps(narration_result, ensure_ascii=False)})
                 # Tool recursion deliberately suppressed: after action, require prose.
@@ -6346,8 +7271,27 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 reply = (assistant_first.get("content") or "").strip()
                 proposal_captured = False
                 self.last_proposal_rejected_noop = False
-                if SESSION_MODE == "signal_lab" and not approval_of_signal_proposal:
+                if (SESSION_MODE == "signal_lab" and not self.conducted_session_active
+                        and not approval_of_signal_proposal):
                     proposal_captured = self._capture_signal_lab_proposal(reply)
+                    if proposal_captured:
+                        reply = self._proposalize_signal_lab_reply(reply)
+                        self.pending_signal_lab_proposal = reply
+                if (SESSION_MODE == "signal_lab" and self.conducted_session_active
+                        and self._contains_unexecuted_action_claim(reply)):
+                    # Conducted Session intentionally announces a change first.
+                    # Convert that single announced intent into a bounded action
+                    # queued behind uninterrupted speech; otherwise remove the
+                    # unsupported claim as before.
+                    post_voice_signal_action = self._planned_conducted_signal_action(
+                        reply, signal_snapshot)
+                    if post_voice_signal_action:
+                        log("CONDUCTED ANNOUNCEMENT queued bounded post-speech Signal Lab action")
+                    else:
+                        reply = self._rewrite_unsupported_execution(reply, base_messages, None)
+                    self.pending_signal_lab_proposal = ""
+                    if not post_voice_signal_action:
+                        log("GROUNDING rewrote unexecuted Signal Lab plan during active Conducted Session")
                 if not approval_of_pending and not signal_context_active:
                     proposal_captured = self._capture_conversational_proposal(reply)
                     if proposal_captured and self._proposal_mentions_multiple_actions(reply):
@@ -6363,7 +7307,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
                         and not signal_context_active and self._contains_unexecuted_action_claim(reply)):
                     log("GROUNDING blocked unexecuted action claim on conversation-only turn")
                     inferred = direct_vector_action(reply, vector_stopped=False)
-                    if inferred and not self._action_is_noop(inferred[0], inferred[1]):
+                    from gwendolyn_vacuglide import tool_available
+                    if (inferred and tool_available(self.profile, inferred[0])
+                            and not self._action_is_noop(inferred[0], inferred[1])):
                         self.pending_proposal_action = inferred
                         self.pending_proposal_at = time.monotonic()
                         reply = self._rewrite_unsupported_execution(reply, base_messages, inferred)
@@ -6425,9 +7371,10 @@ This personality governs selection, pacing and interpretation—not Vector truth
             if self._contains_unexecuted_action_claim(reply):
                 executed_now = [
                     item for item in self.last_action_ledger.get("executed", [])
-                    if not (item.get("result") or {}).get("noop")
+                    if self._verified_control(item.get("name", ""), item.get("args") or {}, item.get("result") or {})
+                    and not (item.get("result") or {}).get("noop")
                 ]
-                if not executed_now:
+                if not executed_now and not post_voice_signal_action:
                     if self.pending_proposal_action:
                         log("GROUNDING hard ledger gate rewrote future execution language as pending proposal")
                         reply = self._rewrite_unsupported_execution(reply, base_messages, self.pending_proposal_action)
@@ -6479,6 +7426,13 @@ This personality governs selection, pacing and interpretation—not Vector truth
             )
             reply = self._finalize_reply(reply, fallback=final_fallback)
             reply = self._enforce_grounded_language(reply)
+            if post_voice_signal_action:
+                final_plan = self._planned_conducted_signal_action(reply, signal_snapshot)
+                if final_plan:
+                    post_voice_signal_action = final_plan
+                else:
+                    log("CONDUCTED ANNOUNCEMENT action cleared because final spoken reply no longer announces it")
+                    post_voice_signal_action = {}
             # A proposal must exist in the final user-visible reply. Previously a
             # proposal located beyond the spoken-length cutoff could remain pending,
             # causing an unrelated positive remark to be treated as approval.
@@ -6497,8 +7451,12 @@ This personality governs selection, pacing and interpretation—not Vector truth
             self._record_narrative_beat(beat)
             reply = self._publish_reply(reply)
             voice_id = self.next_voice_tx("TURN")
-            self.enqueue_voice(reply, timings, voice_id=voice_id)
+            self.enqueue_voice(
+                reply, timings, voice_id=voice_id,
+                post_signal_action=post_voice_signal_action or None,
+            )
         except requests.exceptions.Timeout:
+            self.session_status.count("model_timeouts")
             # The audio/STT/Vector pipeline is still alive; fail this turn quickly and locally.
             # Do not dump a frightening traceback for a recoverable local-model stall.
             timings.llm_done = time.perf_counter()
@@ -6544,13 +7502,14 @@ This personality governs selection, pacing and interpretation—not Vector truth
             return wav_file.readframes(wav_file.getnframes())
 
     def _speak_now(self, text: str, timings: Timings, voice_id: str, generation: int,
-                   announcement_receipt: int = 0) -> None:
+                   announcement_receipt: int = 0,
+                   post_signal_action: Optional[Dict[str, Any]] = None) -> None:
         """Prefetch synthesis while the preceding semantic chunk is playing."""
         spoken_text = prepare_spoken_text(text, self.effective_director_profile())
         chunk_mode = self.profile.get("speech_chunking", "Off")
         backend = self.tts.backend()
-        chunks = (semantic_tts_chunks(spoken_text)
-                  if backend.key == "chatterbox"
+        chunks = (breeze_tts_chunks(spoken_text) if backend.key == "breeze"
+                  else semantic_tts_chunks(spoken_text) if backend.key == "chatterbox"
                   else split_spoken_reply(spoken_text, chunk_mode))
         if not chunks:
             return
@@ -6560,19 +7519,45 @@ This personality governs selection, pacing and interpretation—not Vector truth
         edge_fade_ms = float(self.cfg.get("audio_edge_fade_ms", 12))
         block_bytes = max(2, int(sample_rate * int(self.cfg.get("audio_block_ms", 20)) / 1000.0) * 2)
         pause_frames = int(sample_rate * max(0.0, float(self.cfg.get("tts_chunk_pause_ms", 45))) / 1000.0)
+        if backend.key == "breeze":
+            pause_frames = int(sample_rate * max(0.0, float(self.cfg.get("breeze_section_pause_ms", 100))) / 1000.0)
         result_queue: queue.Queue = queue.Queue(maxsize=2)
         producer_stop = threading.Event()
         log(f"VOICE {voice_id} DISPLAY={text!r}")
         effective_profile = self.effective_director_profile()
         log(f"VOICE {voice_id} DELIVERY={chunk_mode!r} verbosity={effective_profile.get('speech_verbosity', 4)}")
         log(
-            f"VOICE {voice_id} CHUNK_MODE={('Semantic prefetch 75-170' if backend.key == 'chatterbox' else chunk_mode)!r} "
+            f"VOICE {voice_id} CHUNK_MODE={('Sentence prefetch 220' if backend.key == 'breeze' else 'Semantic prefetch 75-170' if backend.key == 'chatterbox' else chunk_mode)!r} "
             f"chunks={len(chunks)} chars={[len(chunk) for chunk in chunks]} prefetch=True "
             f"long_form_degradation_avoided={backend.key == 'chatterbox' and len(chunks) > 1}"
         )
         log(f"VOICE {voice_id} BACKEND={backend.key!r} label={backend.label!r} voice={backend.voice!r}")
 
         def produce() -> None:
+            if backend.key == "breeze":
+                cancelled = lambda: (producer_stop.is_set() or self.stop_audio.is_set()
+                                     or generation != self.current_voice_generation())
+                sections = self.tts.breeze_sections(chunks, cancelled)
+                try:
+                    log(f"VOICE {voice_id} BREEZE_WEBSOCKET_SESSION sections={len(chunks)}")
+                    for item in sections:
+                        while not cancelled():
+                            try:
+                                result_queue.put(item, timeout=.1)
+                                break
+                            except queue.Full:
+                                continue
+                        if cancelled(): return
+                except Exception as exc:
+                    while not cancelled():
+                        try:
+                            result_queue.put((0, "", b"", 0, exc), timeout=.1)
+                            break
+                        except queue.Full:
+                            continue
+                finally:
+                    sections.close()
+                return
             for idx, chunk_text in enumerate(chunks, 1):
                 if producer_stop.is_set() or generation != self.current_voice_generation():
                     return
@@ -6600,7 +7585,16 @@ This personality governs selection, pacing and interpretation—not Vector truth
             out = self._ensure_output_stream()
             for expected in range(1, len(chunks) + 1):
                 wait_started = time.perf_counter()
-                idx, chunk_text, pcm, synth_latency, error = result_queue.get(timeout=125)
+                deadline = time.monotonic() + 125
+                while True:
+                    if self.stop_audio.is_set() or generation != self.current_voice_generation():
+                        return
+                    try:
+                        idx, chunk_text, pcm, synth_latency, error = result_queue.get(timeout=.1)
+                        break
+                    except queue.Empty:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("TTS section timed out")
                 wait_latency = time.perf_counter() - wait_started
                 if error:
                     raise error
@@ -6629,6 +7623,10 @@ This personality governs selection, pacing and interpretation—not Vector truth
                     usable = len(block) - (len(block) % 2)
                     if usable:
                         out.write(block[:usable])
+                        echo = getattr(self, 'interactive_echo', None)
+                        if echo and sample_rate == 24000:
+                            echo.playback(block[:usable])
+                        self.interactive_playback_until = time.monotonic() + .15
                 if expected < len(chunks) and pause_frames and not self.stop_audio.is_set():
                     out.write(np.zeros(pause_frames, dtype=np.int16).tobytes())
                 log(
@@ -6642,6 +7640,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
                     out.write(np.zeros(tail_frames, dtype=np.int16).tobytes())
                 if self.stop_audio.is_set() or generation != self.current_voice_generation():
                     return
+                if post_signal_action:
+                    self._execute_announced_signal_action(voice_id, generation, post_signal_action)
                 self.conductor.acknowledge(text, announcement_receipt)
                 for milestone in self.conductor.due(time.monotonic()):
                     matched_evidence = self._brief_milestone_complete(milestone["label"], text)
@@ -6921,7 +7921,7 @@ class XInputReader:
                 direction = next((name for mask, name in self.DPAD_DIRECTIONS if buttons & mask), None)
                 return {"connected": True, "lb_pressed": lb,
                         "lb_dpad_active": combo, "ptt_candidate": lb and not combo,
-                        "dpad_direction": direction}
+                        "dpad_direction": direction, "cue_pressed": bool(buttons & 0x0200)}
         return {"connected": False, "lb_pressed": False,
                 "lb_dpad_active": False, "ptt_candidate": False, "dpad_direction": None}
 
@@ -6985,7 +7985,7 @@ class SDLControllerReader:
                               if self.device.get_button(button)), None)
             return {"connected": True, "lb_pressed": lb,
                     "lb_dpad_active": combo, "ptt_candidate": lb and not combo,
-                    "dpad_direction": direction}
+                    "dpad_direction": direction, "cue_pressed": bool(self.device.get_button(10))}
         except Exception as exc:
             if not self.read_error_logged:
                 log(f"Xbox PTT SDL read failed: {type(exc).__name__}: {exc}")
@@ -7004,6 +8004,9 @@ class ControllerMonitor(threading.Thread):
         self.ptt_started = False
         self.suppressed = False
         self.last_connected = None
+        self.last_input_backend: Optional[str] = None
+        self.last_lb = False
+        self.controller_missing_since: Optional[float] = None
         self.last_dpad_direction: Optional[str] = None
         self.last_dpad_at = 0.0
         self.gamepad = SDLControllerReader() if SESSION_MODE == "signal_lab" else None
@@ -7017,13 +8020,24 @@ class ControllerMonitor(threading.Thread):
                 # Signal Lab is deliberately independent of Vector. Its Xbox PTT
                 # reads Windows XInput directly, while Vector retains the existing
                 # bridge endpoint and its LB+D-pad command suppression semantics.
-                if self.gamepad is not None:
-                    state = self.gamepad.read()
-                    if not state.get("connected") and self.xinput is not None:
-                        state = self.xinput.read()
+                if self.xinput is not None:
+                    # Windows XInput is the lowest-latency source and remained
+                    # available in sessions where SDL temporarily lost the
+                    # Bluetooth controller.  Use SDL only when XInput cannot
+                    # see the device.
+                    state = self.xinput.read()
+                    input_backend = "XInput" if state.get("connected") else None
+                    if not state.get("connected") and self.gamepad is not None:
+                        state = self.gamepad.read()
+                        input_backend = "SDL" if state.get("connected") else None
                 else:
                     state = self.core.vector_get("/v1/controller", timeout=0.65)
+                    input_backend = "Vector"
+                now = time.monotonic()
                 connected = bool(state.get("connected"))
+                if input_backend != self.last_input_backend:
+                    log(f"Xbox PTT input backend: {input_backend or 'disconnected'}")
+                    self.last_input_backend = input_backend
                 if connected != self.last_connected:
                     self.core.emit("controller", connected)
                     self.last_connected = connected
@@ -7031,7 +8045,28 @@ class ControllerMonitor(threading.Thread):
                 combo = bool(state.get("lb_dpad_active"))
                 candidate = bool(state.get("ptt_candidate", lb and not combo))
                 dpad_direction = state.get("dpad_direction")
-                now = time.monotonic()
+                cues = getattr(self.core, "cues", None)
+                if cues and SESSION_MODE == "signal_lab":
+                    if cues.poll(connected, bool(state.get("cue_pressed")), now, allow=not lb):
+                        self.core.cue_changed()
+
+                # Ignore a very short transport dropout while LB is already
+                # recording. Bluetooth reconnection must not look like a user
+                # release and prematurely send a clipped utterance.
+                if connected:
+                    self.controller_missing_since = None
+                else:
+                    if self.controller_missing_since is None:
+                        self.controller_missing_since = now
+                    if (self.ptt_started and self.last_lb
+                            and now - self.controller_missing_since < 0.35):
+                        lb = True
+                        combo = False
+                        candidate = True
+
+                if lb != self.last_lb:
+                    log(f"Xbox PTT LB {'pressed' if lb else 'released'} backend={input_backend or 'dropout'}")
+                self.last_lb = lb
 
                 # A bare D-pad press is silent session feedback. LB+D-pad remains
                 # reserved/suppressed so it can never accidentally become speech.
@@ -7105,6 +8140,9 @@ class App:
         notebook = ttk.Notebook(self.root); notebook.pack(fill="both", expand=True, padx=8, pady=(0,8))
         chat_tab = ttk.Frame(notebook); control_tab = ttk.Frame(notebook); memory_tab = ttk.Frame(notebook); setup_tab = ttk.Frame(notebook)
         notebook.add(chat_tab, text="Conversation"); notebook.add(control_tab, text=f"{SESSION_LABEL} Control"); notebook.add(memory_tab, text="Memory"); notebook.add(setup_tab, text="Director Setup")
+
+        build_cue_tab(self, notebook)
+        build_civet_tab(self, notebook, save_config)
 
         self.chat = tk.Text(chat_tab, wrap="word", state="disabled", font=("Segoe UI", 11), padx=10, pady=10)
         self.chat.pack(fill="both", expand=True)
@@ -7182,6 +8220,20 @@ class App:
         ttk.Separator(form, orient="horizontal").grid(row=row,column=0,columnspan=2,sticky="ew",pady=(8,10)); row+=1
         ttk.Label(form,text="Electrode hardware map",font=("Segoe UI",10,"bold")).grid(row=row,column=0,columnspan=2,sticky="w",pady=(0,4)); row+=1
         ttk.Label(form,text="Authoritative physical context supplied on every model turn; unlike the Session brief, this is not treated as optional atmosphere.",foreground="#666666",wraplength=690).grid(row=row,column=1,sticky="w",pady=(0,8)); row+=1
+        ttk.Label(form, text="Vector control profile").grid(row=row, column=0, sticky="w")
+        capability_var = tk.StringVar(value=profile.get("vector_control_profile", FULL))
+        self.profile_vars["vector_control_profile"] = capability_var
+        ttk.Combobox(form, state="readonly", textvariable=capability_var,
+                     values=(FULL, PRIMARY), width=32).grid(row=row, column=1, sticky="w")
+        row += 1
+        if SESSION_MODE == "vector":
+            from gwendolyn_vacuglide import HARDWARE_SETUPS, ELECTRODES
+            ttk.Label(form, text="Session hardware").grid(row=row, column=0, sticky="w")
+            hardware_var = tk.StringVar(value=profile.get("session_hardware", ELECTRODES))
+            self.profile_vars["session_hardware"] = hardware_var
+            ttk.Combobox(form, state="readonly", textvariable=hardware_var,
+                         values=HARDWARE_SETUPS, width=32).grid(row=row, column=1, sticky="w")
+            row += 1
         add_entry("Top electrode name", "top_electrode_name")
         add_text("Top contact map", "top_electrode_map",4)
         add_entry("Bottom electrode name", "bottom_electrode_name")
@@ -7201,6 +8253,9 @@ class App:
         add_lexicon_text("User sensation vocabulary", "sensation_terms", 5)
         add_lexicon_text("Signal-to-language associations", "signal_associations", 7)
         add_lexicon_text("Language notes / principles", "language_notes", 5)
+        if SESSION_MODE == "vector":
+            add_lexicon_text("VacuGlide movement vocabulary", "vacuglide_terms", 3)
+            add_lexicon_text("VacuGlide sensation reports", "vacuglide_sensation_terms", 4)
         ttk.Label(form,text="Signal associations guide wording only. They may suggest a sensation as possible; Gwendolyn should treat it as occurring only after you report it.",foreground="#666666",wraplength=690).grid(row=row,column=1,sticky="w",pady=(0,10)); row+=1
 
         ttk.Label(form,text="Director autonomy").grid(row=row,column=0,sticky="w",padx=(0,10),pady=5)
@@ -7397,10 +8452,14 @@ class App:
         row = ttk.Frame(shared); row.pack(fill="x", pady=(4,0))
         for value in ("Still","Subtle","Normal","Lively","Wild"):
             action_button(row,value,"vector_set_variation",{"variation":value},"variation",value)
+        row = ttk.Frame(shared); row.pack(fill="x", pady=(4,0))
+        for value in ("Balanced Classic","Contrary Motion","Call & Response","Anchored Groove"):
+            action_button(row,value,"vector_set_symphony_mix",{"symphony_mix":value},"symphony_mix",value)
 
         timing = section("Tempo and engine", "Temporary tempo windows restore automatically; Stop and Neutral remain explicit.")
         row = ttk.Frame(timing); row.pack(fill="x")
         action_button(row,"½ speed · 30s","vector_tempo_window",{"scale":0.5,"duration_seconds":30})
+        action_button(row,"1× authored tempo","vector_tempo_window",{"scale":1.0,"duration_seconds":15})
         action_button(row,"2× speed · 15s","vector_tempo_window",{"scale":2.0,"duration_seconds":15})
         action_button(row,"Restore authored","vector_restore_modifiers",{})
         action_button(row,"Resume","vector_resume",{})
@@ -7421,7 +8480,7 @@ class App:
         ttk.Label(
             shell,
             text=("Ask Gwendolyn to create, smooth, roughen, strengthen, weaken, vary or neutralise the two-lane signal. "
-                  "Left controls Stairway E1 ↔ E4; right controls Moaner tip ↔ base."),
+                  "Left controls the top electrode E1 ↔ E4; right controls the bottom electrode tip ↔ base."),
             wraplength=800, justify="left", foreground="#555555",
         ).pack(anchor="w", pady=(12, 0))
 
@@ -7431,15 +8490,19 @@ class App:
         ttk.Label(
             shell,
             text=("Memory is local and reviewable. Ordinary praise creates low-confidence evidence only. "
-                  "Evidence must recur across three separate sessions before it becomes learned; “remember that…” learns immediately."),
+                  "Evidence must recur across three separate sessions before it becomes learned; “remember that…” learns immediately. "
+                  "Richer continuity keeps bounded conversation excerpts, personal statements, and unfinished plans across launches."),
             foreground="#555555", wraplength=830,
         ).pack(fill="x", pady=(0,10))
+        self.rich_continuity_var = self.tk.BooleanVar(value=bool(self.core.cfg.get("rich_continuity_enabled", True)))
+        ttk.Checkbutton(shell, text="Remember conversations between launches", variable=self.rich_continuity_var,
+                        command=lambda: self.core.set_rich_continuity(self.rich_continuity_var.get())).pack(anchor="w", pady=(0,8))
         columns = ("status", "scope", "confidence", "memory")
         self.memory_tree = ttk.Treeview(shell, columns=columns, show="headings", selectmode="browse")
         self.memory_tree.heading("status", text="Level")
         self.memory_tree.heading("scope", text="Personality")
         self.memory_tree.heading("confidence", text="Confidence")
-        self.memory_tree.heading("memory", text="Preference or evidence")
+        self.memory_tree.heading("memory", text="Fact, plan, conversation, preference or evidence")
         self.memory_tree.column("status", width=85, stretch=False)
         self.memory_tree.column("scope", width=95, stretch=False)
         self.memory_tree.column("confidence", width=80, stretch=False)
@@ -7451,6 +8514,8 @@ class App:
         actions = ttk.Frame(shell); actions.pack(fill="x", pady=(10,0))
         ttk.Button(actions, text="Pin selected", command=self.pin_selected_memory).pack(side="left")
         ttk.Button(actions, text="Forget selected", command=self.forget_selected_memory).pack(side="left", padx=(7,0))
+        ttk.Button(actions, text="View details", command=self.view_selected_memory).pack(side="left", padx=(7,0))
+        ttk.Button(actions, text="Mark plan done", command=self.resolve_selected_memory).pack(side="left", padx=(7,0))
         ttk.Button(actions, text="Refresh", command=self.refresh_memory_view).pack(side="left", padx=(7,0))
         self.memory_status_var = self.tk.StringVar(value="")
         ttk.Label(actions, textvariable=self.memory_status_var, foreground="#555555").pack(side="left", padx=(12,0))
@@ -7462,7 +8527,7 @@ class App:
         for item in self.memory_tree.get_children():
             self.memory_tree.delete(item)
         rows = self.core.memory_rows()
-        rank = {"pinned": 0, "learned": 1, "evidence": 2}
+        rank = {"pinned": 0, "learned": 1, "fact": 2, "preference": 2, "open_thread": 3, "session": 4, "evidence": 5}
         rows.sort(key=lambda x: (rank.get(str(x.get("status")), 9), -float(x.get("confidence", 0))))
         for row in rows:
             memory_id = str(row.get("id") or "")
@@ -7473,7 +8538,34 @@ class App:
         if hasattr(self, "memory_status_var"):
             learned = sum(1 for x in rows if x.get("status") in ("learned", "pinned"))
             evidence = sum(1 for x in rows if x.get("status") == "evidence")
-            self.memory_status_var.set(f"{learned} durable · {evidence} evidence")
+            continuity = sum(1 for x in rows if x.get("kind") in {"fact", "preference", "open_thread", "session"})
+            self.memory_status_var.set(f"{learned} durable · {continuity} continuity · {evidence} evidence")
+
+    def view_selected_memory(self) -> None:
+        ident = self._selected_memory_id()
+        row = next((x for x in self.core.memory_rows() if x.get("id") == ident), None)
+        if not row:
+            return
+        window = self.tk.Toplevel(self.root)
+        window.title("Memory details")
+        window.geometry("760x480")
+        text = self.tk.Text(window, wrap="word", padx=12, pady=12)
+        text.pack(fill="both", expand=True)
+        details = (str(row.get("text", "")) + "\n\n"
+                   + "Category: " + str(row.get("kind", row.get("status", "memory"))).replace("_", " ")
+                   + "\nAdded: " + str(row.get("created", "unknown"))
+                   + "\nLast updated: " + str(row.get("updated", "unknown")))
+        if row.get("turns"):
+            details += "\n\nSaved conversation excerpts:\n"
+            details += "\n\n".join(("You: " if turn["role"] == "user" else "Gwendolyn: ") + turn["text"] for turn in row["turns"])
+        text.insert("1.0", details)
+        text.configure(state="disabled")
+
+    def resolve_selected_memory(self) -> None:
+        if self.core.continuity_resolve(self._selected_memory_id()):
+            self.refresh_memory_view()
+        else:
+            self.memory_status_var.set("Select an unfinished plan to mark done.")
 
     def _selected_memory_id(self) -> str:
         selected = self.memory_tree.selection() if hasattr(self, "memory_tree") else ()
@@ -7507,8 +8599,9 @@ class App:
         active = snapshot.get("active") or {}
         top = active.get("top_focus") or "?"; bottom = active.get("bottom_focus") or "?"
         texture = active.get("texture") or "?"; variation = active.get("variation") or "?"
+        symphony = active.get("symphony_mix") or "?"
         engine = snapshot.get("engine_state") or "?"
-        self.vector_control_status.set(f"{engine}  ·  Top: {top}  ·  Bottom: {bottom}  ·  Texture: {texture}  ·  Variation: {variation}")
+        self.vector_control_status.set(f"{engine}  ·  Top: {top}  ·  Bottom: {bottom}  ·  Texture: {texture}  ·  Variation: {variation}  ·  Mix: {symphony}")
         for (dimension, value), button in self.vector_control_buttons.items():
             selected = str(active.get(dimension) or "").strip().lower() == value.lower()
             button.configure(
@@ -7666,7 +8759,17 @@ class App:
     def service_loop(self) -> None:
         while True:
             self.core.check_services()
-            self.core.proactive_tick()
+            if SESSION_MODE == "vector":
+                from gwendolyn_vacuglide import feedback_tick
+                feedback_tick(self.core)
+                self.core._announce_vacuglide_feedback()
+            if SESSION_MODE == "vector":
+                from gwendolyn_dual_restim import conduct_tick
+                handled = conduct_tick(self.core, Timings)
+            else:
+                handled = False
+            if not handled and not self.core._awaiting_vector_proposal_reply():
+                self.core.proactive_tick()
             try:
                 self.core.restim_sensor_checkin_tick()
             except Exception as exc:
@@ -7690,6 +8793,7 @@ class App:
                 elif kind == "error": self.append("sys", "ERROR: " + str(data))
                 elif kind == "tool": self.append("tool", f"Director: {data['name']} {data['args']}")
                 elif kind == "control_state" and SESSION_MODE == "vector": self.update_vector_control(data)
+                elif kind == "cue_changed": self.refresh_cue_view()
                 elif kind == "memory_changed": self.refresh_memory_view()
                 elif kind == "vad":
                     if data == "listening": self.latency_var.set("Voice activation: listening…")
@@ -7711,6 +8815,7 @@ class App:
                     self.latency_var.set("Latency: " + "   ".join(parts))
         except queue.Empty:
             pass
+        self.core.session_status.publish_core(self.core, SESSION_MODE)
         self.root.after(50, self.pump_events)
 
     def update_services(self) -> None:
@@ -7798,3 +8903,5 @@ DIRECTOR_STYLE_V031 = (
     "or 'shall we continue?'. Prefer grounded observations, confident continuity, teasing when appropriate, "
     "and references to the actual current Vector state. Do not invent actions that were not executed."
 )
+
+

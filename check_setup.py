@@ -49,7 +49,7 @@ def main() -> int:
     mark(python_ok, "Python", sys.version.split()[0])
     hard_failure |= not python_ok
 
-    for name in ("gwendolyn_direct.py", "config.example.json", "director_profile.example.json", "director_voices.example.json"):
+    for name in ("gwendolyn_direct.py", "gwendolyn_vector.py", "config.example.json", "director_profile.example.json", "director_voices.example.json"):
         ok = (ROOT / name).is_file()
         mark(ok, name, "present" if ok else "missing")
         hard_failure |= not ok

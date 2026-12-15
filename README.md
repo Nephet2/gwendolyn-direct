@@ -1,58 +1,83 @@
 # Gwendolyn Direct
 
-Gwendolyn is a local voice-and-text AI Director for [Vector 1A](https://github.com/Nephet2/restim-vector-live). It reads Vector's Director API, discusses the live state with a locally hosted language model, and can perform the bounded Vector actions exposed by that API.
+Gwendolyn is a local voice-and-text AI Director for [Vector 1A](https://github.com/Nephet2/restim-vector-live). She listens, talks, reads Vector's live state and its script lookahead, and shapes a session with the bounded actions Vector offers:
 
-This is an early public alpha for Windows. It contains the v0.46.11 application line with Vector integration, local persistent memory, multiple model backends, optional local speech, heart-tempo following, curated temporary Vector events, sensor auto-reconnect and Signal Lab conducted-session refinements. Personal configuration, memories, logs, handoffs, model files and voice recordings are not included.
+- focus and texture
+- the level band
+- curated effects
+- pulse feel
+- stroke shaping
 
-Signal Lab is published separately at [Nephet2/gwendolyn-signal-lab](https://github.com/Nephet2/gwendolyn-signal-lab). Vector control uses [Vector 1A](https://github.com/Nephet2/restim-vector-live); v0.46.11 is intended for Vector alpha78 or newer.
+Everything runs on your own PC.
+
+**v0.50.0-alpha1** is the Gwendolyn used day to day during development, in a public Vector-only build:
+
+- The app, plus 44 feature patches in the order they were tested.
+- Personal configuration, memories, voices and logs are removed.
+
+What's new since v0.46: [RELEASE_NOTES_v0.50.md](RELEASE_NOTES_v0.50.md).
 
 ## What you need
 
-- Windows 10 or 11
-- 64-bit Python 3.11 or 3.12
-- A local model server: Ollama is the easiest starting point; llama.cpp is supported through its OpenAI-compatible server
-- [Vector 1A v1.6.0-alpha77](https://github.com/Nephet2/restim-vector-live/releases/tag/v1.6.0-alpha77) or newer
-- A microphone for voice input; text input works without one
-- Optional: Kokoro or Chatterbox for spoken replies
+- Windows 10 or 11 and 64-bit Python 3.11 or 3.12
+- An NVIDIA GPU with about 10 GB of free VRAM, for the recommended model
+- [Vector 1A v1.6.0-alpha107](https://github.com/Nephet2/restim-vector-live/releases/tag/v1.6.0-alpha107) or newer
+- A microphone (typing works without one) and, optionally, an Xbox controller for push-to-talk
 
-## First run
+## Setup
 
-1. Extract the release ZIP to a normal writable folder.
-2. Run `SETUP_GWENDOLYN.bat`.
-3. Set up and start a model server using [docs/MODEL_SERVER_SETUP.md](docs/MODEL_SERVER_SETUP.md).
-4. Install and start Vector using [docs/VECTOR_SETUP.md](docs/VECTOR_SETUP.md).
-5. Run `CHECK_SETUP.bat`. It only performs read-only health checks.
-6. Run `START_GWENDOLYN_VECTOR.bat`.
+1. Download or clone this repository into a normal writable folder.
+2. Run `SETUP_GWENDOLYN.bat`. It creates `.venv` and your local copies of the four `*.example.json` files.
+3. **Model:** follow [docs/MODEL_SERVER_SETUP.md](docs/MODEL_SERVER_SETUP.md) to get llama.cpp and Gemma 4 12B StyleTune (Q4_K_M), then run `START_MODEL.bat`.
+4. **Voice (optional):** run `SETUP_KOKORO.bat` once, then `START_KOKORO.bat`. See [docs/VOICE_SETUP.md](docs/VOICE_SETUP.md).
+5. **Vector:** set it up as described in [docs/VECTOR_SETUP.md](docs/VECTOR_SETUP.md): Director API on, effects allowed if you want them.
+6. **Make her yours:** edit `director_profile.json` (see below).
+7. Run `CHECK_SETUP.bat`. It runs read-only checks only.
+8. Run `START_GWENDOLYN_VECTOR.bat`, or `START_GWENDOLYN_VECTOR_CONSOLE.bat` to keep a console window open for troubleshooting.
 
-For the separate audio-signal path, start Signal Lab first and then run
-`START_GWENDOLYN_SIGNAL_LAB.bat`. The two launchers deliberately select distinct
-session modes so a session cannot control both applications by accident.
+## Make her yours
 
-The setup script creates local copies of the four `*.example.json` files. Edit those local JSON files to change the model, name, personality, speech backend and private vocabulary. They are deliberately ignored by Git.
+All of these files are local and ignored by Git:
 
-## Speech
+| File | What to put there |
+|---|---|
+| `director_profile.json` | `user_name` (what she calls you), `opening_line`, `roleplay_description`, `persistent_narrative_preferences` (the tone and imagery you enjoy), and your electrode names and maps (`top_electrode_*`, `bottom_electrode_*`). The prompts assume the usual Vector layout of a **Primary** output on the penis and a **Prostate** output. Describe your own setup here. |
+| `private_lexicon.json` | Optional words: anatomy terms, your own sensation words, and how signals relate to language. It starts empty. |
+| `director_voices.json` | Her name, personality and default pacing. |
+| `config.json` | Model server, voice server, microphone and speaker. You can also change most of these in the app. |
 
-Text chat and model/Vector control work when a speech bridge is unavailable. For a simple local voice, run `SETUP_KOKORO.bat`, then start `START_KOKORO.bat` before Gwendolyn. See [docs/VOICE_SETUP.md](docs/VOICE_SETUP.md) for details and the optional Chatterbox bridge.
+Over time she builds memories locally: continuity, narrative arcs, care notes and preferences. They are stored under `patches/session_features/` and beside the app, and they never leave your PC. Don't share these files or your logs. See [SECURITY.md](SECURITY.md).
+
+## Not included
+
+These parts of the development setup are deliberately left out:
+
+- **Signal Lab**, the offline audio-signal simulator Gwendolyn can also direct
+- **video vision and camera sight**, where she watches the video or a webcam
+- **the Session Desk launcher**, which starts the model, voice and vision together
+- **the cloned development voice**
+
+The core of the app still contains some Signal Lab code. This build always starts in Vector mode.
 
 ## Responsible operation
 
-Gwendolyn can request real output changes through Vector. Configure and test Vector's own output limits first, retain immediate access to Neutral/stop and the physical master level, and begin each new setup at a low level. Autonomous generated motion is off by default and must be deliberately enabled in Gwendolyn.
+Gwendolyn requests real output changes through Vector:
 
-Custom events also require a separate Vector opt-in. Their names describe authored recipes, not measured sensations. Vector limits Gwendolyn to the curated catalogue and a 2–30 second duration; Neutral and Stop clear active events.
+- Set Vector's output limits first.
+- Keep Neutral, Stop and the physical master level within reach.
+- Start each new setup low.
 
-The project is intended for consenting adults. It is not a medical device and cannot infer subjective sensation from telemetry. Keep Vector, model and speech servers bound to localhost unless you have secured them yourself.
+Vector enforces its own limits and allows only its curated effects. Neutral and Stop clear them. Autonomous control is off until you turn it on. She also has a care advisor that checks in, eases off and offers aftercare.
 
-## Privacy
-
-Conversation memory and profile data stay in local JSON files beside the app. See [SECURITY.md](SECURITY.md) before sharing logs or diagnostics. No cloud model is required by the supplied configuration.
+This project is for consenting adults. It is not a medical device, and it can't know what you feel from telemetry. Keep Vector, the model server and the voice server bound to localhost.
 
 ## Development
 
-Run:
-
 ```powershell
-python -m unittest discover -p "test_*.py"
-python check_setup.py --offline
+.venv\Scripts\python.exe -m unittest discover -p "test_*.py"
+.venv\Scripts\python.exe check_setup.py --offline
 ```
 
-Gwendolyn Direct is released under the MIT License. Models, voice engines, Python packages and Vector have their own licenses.
+`test_public_build.py` starts the build from the example files and checks that every Vector patch installs.
+
+Gwendolyn Direct is released under the MIT License. Models, voice engines, Python packages and Vector have their own licences. Gemma 4 12B StyleTune is Apache-2.0 (by Gryphe, based on Google's Gemma 4).

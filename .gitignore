@@ -15,3 +15,17 @@ handoff/
 voices/*
 !voices/README.md
 dist/
+# Session data written by the app and its patches (memories, care notes, preferences, logs)
+run/
+patches/session_features/
+patches/settings.json
+state/
+gwendolyn_continuity.json
+gwendolyn_narrative_cues.json
+conversational_muse*.jsonl
+life_notes.json
+narrative_arcs.json
+*.jsonl
+model_paths.cmd
+models/
+llama.cpp/

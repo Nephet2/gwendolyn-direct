@@ -47,7 +47,7 @@ assert 'authoritative media time' in prompt
 print('v0.18 direct-player timeline assertions: PASS')
 
 src = Path('gwendolyn_direct.py').read_text(encoding='utf-8')
-assert 'APP_VERSION = "0.46.11-alpha1"' in src
+assert 'APP_VERSION = "0.50.0-alpha1"' in src
 assert 'SESSION FINISH requested; awaiting closing reflection' in src
 assert 'SESSION FINISH confirmed; {controller} stopped before farewell' in src
 assert 'self.execute_tool("vector_stop", {})' in src
@@ -272,7 +272,7 @@ print('v0.44 persistent memory assertions: PASS')
 
 # v0.45 behavioral Director personalities
 assert 'def personality_operating_context' in src
-assert 'The Conductor' in src
+assert 'The Conductor' in (Path(__file__).with_name('director_voices.example.json')).read_text(encoding='utf-8')
 assert 'beat_bias' in src and 'initiative_multiplier' in src
 assert 'anti_caricature' in src
 print('v0.45 Director personality assertions: PASS')

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, Iterator, Optional
 import requests
 
@@ -87,7 +88,94 @@ class TTSAdapter:
             "X-Gwendolyn-Chunk": str(chunk_index),
             "X-Gwendolyn-Backend": backend.key,
         }
+        if backend.key == "breeze":
+            settings = self.config["tts_backends"]["breeze"]
+            fields = {
+                "text": text,
+                "voice_id": settings.get("voice_id", ""),
+                "seed": str(settings.get("seed", 101)),
+                "cfg_scale": str(settings.get("cfg_scale", 1.0)),
+            }
+            if settings.get("instruction"):
+                fields["instruction"] = settings["instruction"]
+            if not fields["voice_id"]:
+                reference = Path(settings["voice"])
+                if not reference.is_file():
+                    raise FileNotFoundError(f"Breeze voice reference missing: {reference}")
+                fields.pop("voice_id")
+                fields["ref_text"] = settings.get("reference_text", "")
+                # An explicit multipart reference is required; without it Breeze
+                # enters voice-design mode and invents a speaker for each request.
+                multipart = {key: (None, str(value)) for key, value in fields.items()}
+                with reference.open("rb") as handle:
+                    multipart["ref_audio"] = (reference.name, handle, "audio/wav")
+                    return self.session.post(backend.url, files=multipart,
+                        stream=True, timeout=timeout, headers=headers)
+            return self.session.post(backend.url, data=fields, stream=True, timeout=timeout, headers=headers)
         return self.session.post(backend.url, json=payload, stream=True, timeout=timeout, headers=headers)
+
+    def breeze_sections(self, chunks, cancelled):
+        """One voice session for every section in a reply; close on interruption."""
+        import json
+        import time
+        import websocket
+        settings = self.config["tts_backends"]["breeze"]
+        root = self.backend().url.rsplit("/v1/", 1)[0]
+        from urllib.parse import urlsplit
+        health = self.session.get(root + "/health", timeout=3)
+        health.raise_for_status()
+        info = health.json()
+        port = int(info["ws_port"])
+        if not port or int(info["sample_rate"]) != self.backend().sample_rate:
+            raise RuntimeError("Breeze WebSocket port or sample rate mismatch")
+        host = urlsplit(root).hostname
+        ws = websocket.create_connection(f"ws://{host}:{port}", timeout=3)
+        ws.settimeout(0.25)
+        def receive(deadline):
+            while not cancelled():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Breeze WebSocket response timed out")
+                try:
+                    data = ws.recv()
+                except websocket.WebSocketTimeoutException:
+                    continue
+                if data == "":
+                    raise RuntimeError("Breeze WebSocket closed unexpectedly")
+                if isinstance(data, bytes):
+                    return data
+                event = json.loads(data)
+                if event.get("type") == "error":
+                    raise RuntimeError(event.get("message", "Breeze error"))
+                return event
+            return None
+        try:
+            event = receive(time.monotonic() + 10)
+            if event is None: return
+            if event.get("type") != "ready": raise RuntimeError("Breeze missing ready event")
+            start = {"type": "start", "voice_id": settings["voice_id"],
+                     "seed": settings.get("seed", 101), "cfg_scale": settings.get("cfg_scale", 1.0)}
+            if settings.get("instruction"): start["instruction"] = settings["instruction"]
+            ws.send(json.dumps(start))
+            event = receive(time.monotonic() + 10)
+            if event is None: return
+            if event.get("type") != "started": raise RuntimeError("Breeze missing started event")
+            for idx, text in enumerate(chunks, 1):
+                if cancelled(): return
+                started = time.perf_counter()
+                ws.send(json.dumps({"type": "end", "text": text}))
+                pcm = bytearray()
+                deadline = time.monotonic() + 120
+                while True:
+                    event = receive(deadline)
+                    if event is None: return
+                    if isinstance(event, bytes): pcm.extend(event)
+                    elif event.get("type") == "done": break
+                if not pcm or len(pcm) % 2:
+                    raise RuntimeError("Breeze returned empty or incomplete PCM")
+                yield idx, text, bytes(pcm), time.perf_counter() - started, None
+        finally:
+            # Closing the socket also cancels the server's active generation.
+            ws.close(timeout=0.2)
 
     def healthy(self, timeout: float = 1.2) -> bool:
         backend = self.backend()

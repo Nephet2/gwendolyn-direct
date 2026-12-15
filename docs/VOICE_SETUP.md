@@ -22,3 +22,9 @@ Create a separate `.venv-chatterbox`, install Chatterbox according to its curren
 ```
 
 Place a clean reference WAV that you own or have permission to use in `voices`, then set its path in the Chatterbox backend and `director_voices.json`. No reference voice is distributed with Gwendolyn.
+
+## How she speaks
+
+Her speaking style was tuned in blind taste tests. She talks about her own reactions, plays and teases, and avoids barking body commands. That style comes from her prompts (`patches/voice_style.py`), not from the voice engine, so it stays the same whichever voice you use.
+
+The voice used during development (a cloned reference voice on a GPU TTS server) is **not included**. If you want a cloned voice, use a reference recording you own or have permission to use, served by any `/v1/audio/speech` server. Add it as a new backend entry in `config.json` with `"response_format": "wav"`.
