@@ -398,7 +398,7 @@ def sentence_chunks(gw, text):
 def install_streaming(gw):
     original=gw.GwendolynCore._speak_now
     def speak(self,text,timings,voice_id,generation,announcement_receipt=0,post_signal_action=None):
-        if self.tts.backend().key!='breeze':
+        if not bool(self.cfg.get('tts_enabled', True)) or self.tts.backend().key!='breeze':
             return original(self,text,timings,voice_id,generation,announcement_receipt,post_signal_action)
         valid=lambda: generation==self.current_voice_generation() and not self.stop_audio.is_set()
         if generation!=self.current_voice_generation(): return

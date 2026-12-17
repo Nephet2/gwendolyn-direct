@@ -53,11 +53,56 @@ def session_state(core):
     return None
 
 
+def _vector_state_cached(core):
+    state = getattr(core, 'last_live_state', None)
+    if not isinstance(state, dict) or ('activity_rules' not in state and 'orchestra' not in state):
+        getter = getattr(core, 'vector_get', None)
+        if callable(getter):
+            try:
+                state = getter('/v1/state', timeout=0.5)
+            except Exception:
+                state = None
+    return state if isinstance(state, dict) else {}
+
+
+def _narration_cue(core):
+    """Read Vector's setting-free, number-free script feel & orchestra cues if present."""
+    state = _vector_state_cached(core)
+    parts = []
+    rules = state.get('activity_rules')
+    if isinstance(rules, dict) and rules.get('narration_cue'):
+        parts.append(str(rules['narration_cue']).strip())
+    orch = state.get('orchestra')
+    if isinstance(orch, dict) and orch.get('available'):
+        overture = str(orch.get('overture_hint') or '').strip()
+        if overture:
+            parts.append(overture)
+        lead = orch.get('lead_in')
+        if isinstance(lead, dict) and lead.get('prompt_hint'):
+            parts.append(str(lead['prompt_hint']).strip())
+    return ' '.join(p for p in parts if p)
+
+
+def _lead_in_event_key(core):
+    orch = _vector_state_cached(core).get('orchestra')
+    if not isinstance(orch, dict) or not orch.get('available'):
+        return None
+    lead = orch.get('lead_in')
+    if isinstance(lead, dict) and lead.get('event_key'):
+        return str(lead['event_key'])
+    return None
+
+
 def live_state(core):
     try:
-        return str(core.live_context())
+        base = str(core.live_context())
     except Exception:
-        return '{}'
+        base = '{}'
+    cue = _narration_cue(core)
+    if cue:
+        base = (base + '\nSCRIPT FEEL & ORCHESTRA CUE (colour your tone, pacing, and foreshadowing naturally; '
+                'never mention Vector, rules, settings, or numbers): ' + cue)
+    return base
 
 
 def line_ok(core, sentence):
@@ -120,11 +165,32 @@ _choose_words = SN.choose_words
 
 
 def gates_pass(core, nar, now):
-    """2026-12-05 later: narration also waits for the shared one-voice floor."""
+    """2026-12-05 later: narration waits for the shared one-voice floor.
+    Orchestra lead-in: if a major planned peak/build event is 7-14 s away and we haven't
+    spoken a lead-in for it yet, allow a timely beat once the voice floor is open."""
     ok, reason = _gates_pass(core, nar, now)
     if not ok:
+        lead_key = _lead_in_event_key(core)
+        seen = getattr(core, '_vn_lead_in_seen', None)
+        if seen is None:
+            seen = set()
+            core._vn_lead_in_seen = seen
+        if lead_key and lead_key not in seen and reason in ('spacing', 'share'):
+            floor_ok, why = vector_voice.floor_open(core, 'remark', now)
+            if floor_ok:
+                seen.add(lead_key)
+                return True, 'orchestra_lead_in'
+            return False, f'floor_{why}'
         return ok, reason
     ok, why = vector_voice.floor_open(core, 'remark', now)
+    if ok:
+        lead_key = _lead_in_event_key(core)
+        if lead_key:
+            seen = getattr(core, '_vn_lead_in_seen', None)
+            if seen is None:
+                seen = set()
+                core._vn_lead_in_seen = seen
+            seen.add(lead_key)
     return (True, 'ok') if ok else (False, f'floor_{why}')
 
 

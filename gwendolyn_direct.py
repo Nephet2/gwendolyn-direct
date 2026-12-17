@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.50.1-alpha1"
+APP_VERSION = "0.51.0-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -159,7 +159,9 @@ DEFAULT_CONFIG = {
     "tts_model": "tts-1",
     "tts_sample_rate": 24000,
     "tts_backend": "f5",
+    "tts_enabled": True,
     "director_voice": "gwendolyn",
+    "director_temperament": "composed_commanding",
     "director_personality_profile": True,
     "tts_autostart": {"f5": False, "kokoro": False, "chatterbox": True},
     "tts_startup_wait_sec": 60,
@@ -2730,6 +2732,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
         Existing listeners are left alone. Bridges started here run independently,
         so restarting Gwendolyn does not needlessly reload a voice model.
         """
+        if not self.tts_enabled():
+            log("VOICE AUTOSTART skipped: text-only mode (tts_enabled=false)")
+            return
         if os.name != "nt":
             log("VOICE AUTOSTART skipped: Windows launch helper only")
             return
@@ -2773,7 +2778,12 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 log(f"VOICE AUTOSTART {label} failed: {e}")
                 self.emit("log", f"Could not auto-start {label}: {e}")
 
+    def tts_enabled(self) -> bool:
+        return bool(self.cfg.get("tts_enabled", True))
+
     def wait_for_active_tts(self) -> bool:
+        if not self.tts_enabled():
+            return False
         backend = self.tts.backend()
         wait_sec = max(0.0, float(self.cfg.get("tts_startup_wait_sec", 60)))
         if self.tts.healthy(timeout=0.5):
@@ -2797,15 +2807,29 @@ This personality governs selection, pacing and interpretation—not Vector truth
             try:
                 r = self.session.get(url, timeout=1.2)
                 statuses[name] = r.ok
+                if name == "Vector" and r.ok:
+                    try:
+                        vdata = r.json()
+                        sem = ((vdata.get("capabilities") or {}).get("commands") or {}).get("semantic") or {}
+                        if isinstance(sem.get("texture"), dict) and "available" in sem["texture"]:
+                            statuses["Vector_textures"] = len(sem["texture"].get("available") or [])
+                        if isinstance(sem.get("variation"), dict) and "available" in sem["variation"]:
+                            statuses["Vector_variations"] = len(sem["variation"].get("available") or [])
+                    except Exception:
+                        pass
             except Exception:
                 statuses[name] = False
-        try:
-            backend = self.tts.backend()
-            statuses["TTS"] = self.tts.healthy(timeout=1.2)
-            statuses["TTS_label"] = backend.label
-        except Exception:
-            statuses["TTS"] = False
-            statuses["TTS_label"] = "TTS"
+        if not self.tts_enabled():
+            statuses["TTS"] = True
+            statuses["TTS_label"] = "Text-only (TTS off)"
+        else:
+            try:
+                backend = self.tts.backend()
+                statuses["TTS"] = self.tts.healthy(timeout=1.2)
+                statuses["TTS_label"] = backend.label
+            except Exception:
+                statuses["TTS"] = False
+                statuses["TTS_label"] = "TTS"
         self.emit("services", statuses)
 
     def audio_callback(self, indata, frames, time_info, status) -> None:
@@ -7505,6 +7529,17 @@ This personality governs selection, pacing and interpretation—not Vector truth
                    announcement_receipt: int = 0,
                    post_signal_action: Optional[Dict[str, Any]] = None) -> None:
         """Prefetch synthesis while the preceding semantic chunk is playing."""
+        if not self.tts_enabled():
+            log(f"VOICE {voice_id} TEXT_ONLY (tts_enabled=false)")
+            if generation == self.current_voice_generation():
+                if post_signal_action is not None:
+                    self._execute_announced_signal_action(voice_id, generation, post_signal_action)
+                self.conductor.acknowledge(text, announcement_receipt)
+                self.last_conversation_activity_at = time.monotonic()
+                self.stop_audio.clear()
+                if self.stt_ready.is_set():
+                    self.set_state("READY")
+            return
         spoken_text = prepare_spoken_text(text, self.effective_director_profile())
         chunk_mode = self.profile.get("speech_chunking", "Off")
         backend = self.tts.backend()
@@ -7892,6 +7927,9 @@ class XInputReader:
 
     def __init__(self):
         self.get_state = None
+        if not self.tts_enabled():
+            log("VOICE AUTOSTART skipped: text-only mode (tts_enabled=false)")
+            return
         if os.name != "nt":
             return
         for name in ("xinput1_4.dll", "xinput9_1_0.dll", "xinput1_3.dll"):
@@ -8137,6 +8175,10 @@ class App:
         ttk.Label(top, textvariable=self.state_var, font=("Segoe UI", 12, "bold")).pack(side="left")
         ttk.Label(top, textvariable=self.svc_var).pack(side="right")
 
+        self.preflight_hint_var = tk.StringVar(value="Checking Vector, LLM, and TTS readiness…")
+        self.preflight_hint_label = ttk.Label(self.root, textvariable=self.preflight_hint_var, foreground="#475569", padding=(10, 0, 10, 4))
+        self.preflight_hint_label.pack(fill="x")
+
         notebook = ttk.Notebook(self.root); notebook.pack(fill="both", expand=True, padx=8, pady=(0,8))
         chat_tab = ttk.Frame(notebook); control_tab = ttk.Frame(notebook); memory_tab = ttk.Frame(notebook); setup_tab = ttk.Frame(notebook)
         notebook.add(chat_tab, text="Conversation"); notebook.add(control_tab, text=f"{SESSION_LABEL} Control"); notebook.add(memory_tab, text="Memory"); notebook.add(setup_tab, text="Director Setup")
@@ -8357,6 +8399,26 @@ class App:
         ecb.grid(row=row,column=1,sticky="w",pady=5); ecb.bind("<<ComboboxSelected>>", lambda _e: self.save_voice_input_from_ui()); row+=1
 
         ttk.Separator(form, orient="horizontal").grid(row=row,column=0,columnspan=2,sticky="ew",pady=(8,10)); row+=1
+        from llm_presets import LLM_PRESETS, active_base_url, active_model_name, detect_preset_label
+        ttk.Label(form,text="LLM backend").grid(row=row,column=0,sticky="w",padx=(0,10),pady=5)
+        llm_row = ttk.Frame(form); llm_row.grid(row=row,column=1,sticky="ew",pady=5)
+        self.llm_preset_var = tk.StringVar(value=detect_preset_label(self.cfg))
+        llm_cb = ttk.Combobox(llm_row,textvariable=self.llm_preset_var,values=[p.label for p in LLM_PRESETS],state="readonly",width=28)
+        llm_cb.pack(side="left")
+        llm_cb.bind("<<ComboboxSelected>>", lambda _e: self.on_llm_preset_selected())
+        ttk.Button(llm_row,text="Detect model",command=self.detect_llm_model_from_ui).pack(side="left",padx=(8,4))
+        ttk.Button(llm_row,text="Save LLM",command=self.save_llm_from_ui).pack(side="left"); row+=1
+        ttk.Label(form,text="LLM URL / model").grid(row=row,column=0,sticky="w",padx=(0,10),pady=4)
+        llm_fields = ttk.Frame(form); llm_fields.grid(row=row,column=1,sticky="ew",pady=4)
+        self.llm_base_var = tk.StringVar(value=active_base_url(self.cfg))
+        self.llm_model_var = tk.StringVar(value=active_model_name(self.cfg))
+        ttk.Entry(llm_fields,textvariable=self.llm_base_var,width=30).pack(side="left",padx=(0,8))
+        ttk.Entry(llm_fields,textvariable=self.llm_model_var,width=24).pack(side="left"); row+=1
+        ttk.Label(form,text="Pick LM Studio, Ollama, or llama.cpp, click Detect model to pull the loaded model name, then Save LLM.",foreground="#666666").grid(row=row,column=1,sticky="w",pady=(0,8)); row+=1
+
+        ttk.Separator(form, orient="horizontal").grid(row=row,column=0,columnspan=2,sticky="ew",pady=(8,10)); row+=1
+        self.tts_enabled_var = tk.BooleanVar(value=bool(self.cfg.get("tts_enabled", True)))
+        ttk.Checkbutton(form,text="Enable TTS voice output (uncheck for text-only mode)",variable=self.tts_enabled_var,command=self.save_tts_enabled_from_ui).grid(row=row,column=1,sticky="w",pady=(0,4)); row+=1
         ttk.Label(form,text="TTS backend").grid(row=row,column=0,sticky="w",padx=(0,10),pady=5)
         choices = self.core.tts.backend_choices()
         self.tts_label_to_key = {label:key for key,label in choices}
@@ -8375,6 +8437,15 @@ class App:
         voice_cb = ttk.Combobox(voice_frame,textvariable=self.director_voice_var,values=list(self.director_voice_labels),state="readonly",width=30)
         voice_cb.pack(side="left"); voice_cb.bind("<<ComboboxSelected>>", lambda _e: self.save_director_voice_from_ui())
         ttk.Button(voice_frame,text="Test voice",command=self.test_director_voice).pack(side="left",padx=(8,0)); row+=1
+        from patches.temperament import TEMPERAMENT_LABELS, active_temperament
+        cur_temp = active_temperament(self.cfg)
+        ttk.Label(form,text="Temperament").grid(row=row,column=0,sticky="w",padx=(0,10),pady=5)
+        temp_frame = ttk.Frame(form); temp_frame.grid(row=row,column=1,sticky="w",pady=5)
+        self.temperament_var = tk.StringVar(value=cur_temp.label)
+        temp_cb = ttk.Combobox(temp_frame,textvariable=self.temperament_var,values=list(TEMPERAMENT_LABELS),state="readonly",width=24)
+        temp_cb.pack(side="left"); temp_cb.bind("<<ComboboxSelected>>", lambda _e: self.save_temperament_from_ui())
+        self.temperament_summary_var = tk.StringVar(value=cur_temp.summary)
+        ttk.Label(temp_frame,textvariable=self.temperament_summary_var,foreground="#666666").pack(side="left",padx=(10,0)); row+=1
         self.director_personality_var = tk.BooleanVar(value=bool(self.cfg.get("director_personality_profile", True)))
         ttk.Checkbutton(form,text="Apply voice-specific Director Profile",variable=self.director_personality_var,command=self.save_director_personality_mode).grid(row=row,column=1,sticky="w",pady=(0,4)); row+=1
         ttk.Label(form,text="When enabled, the selected character supplies her own pacing, verbosity, pressure, question/proposal balance, sensation carryover and narrative arc. Shared Vector grounding and limits never change.",foreground="#666666",wraplength=690).grid(row=row,column=1,sticky="w",pady=(0,8)); row+=1
@@ -8687,6 +8758,63 @@ class App:
         save_config(self.cfg)
         self.append("sys", f"Voice input: {self.cfg['input_mode']} / sensitivity {self.cfg['voice_activation_sensitivity']} / end silence {self.cfg['voice_activation_end_silence_ms']} ms")
 
+    def on_llm_preset_selected(self) -> None:
+        from llm_presets import PRESET_BY_LABEL
+        preset = PRESET_BY_LABEL.get(self.llm_preset_var.get().strip())
+        if preset is None or preset.label == "Custom":
+            return
+        if preset.base_url:
+            self.llm_base_var.set(preset.base_url)
+        if preset.default_model and not self.llm_model_var.get().strip():
+            self.llm_model_var.set(preset.default_model)
+
+    def detect_llm_model_from_ui(self) -> None:
+        from llm_presets import apply_llm_settings, detect_loaded_models
+        probe_cfg = dict(self.cfg)
+        try:
+            apply_llm_settings(
+                probe_cfg,
+                preset_label=self.llm_preset_var.get().strip(),
+                base_url=self.llm_base_var.get().strip(),
+                model=self.llm_model_var.get().strip(),
+            )
+            models = detect_loaded_models(probe_cfg, self.core.session, timeout=2.5)
+        except Exception as exc:
+            self.append("sys", f"Could not reach LLM server: {exc}")
+            return
+        if not models:
+            self.append("sys", "LLM server responded, but no models are currently loaded.")
+            return
+        self.llm_model_var.set(models[0])
+        self.append("sys", f"Detected model: {models[0]}" + (f" ({len(models)} available)" if len(models) > 1 else ""))
+
+    def save_llm_from_ui(self) -> None:
+        from llm_presets import apply_llm_settings
+        try:
+            apply_llm_settings(
+                self.cfg,
+                preset_label=self.llm_preset_var.get().strip(),
+                base_url=self.llm_base_var.get().strip(),
+                model=self.llm_model_var.get().strip(),
+            )
+            save_config(self.cfg)
+            self.append("sys", f"LLM saved: {self.cfg.get('llm_backend')} -> {self.core._llm_model_name()}")
+            self.core.check_services()
+        except Exception as exc:
+            self.append("sys", f"Could not save LLM settings: {exc}")
+
+    def save_tts_enabled_from_ui(self) -> None:
+        enabled = bool(self.tts_enabled_var.get())
+        self.cfg["tts_enabled"] = enabled
+        save_config(self.cfg)
+        if not enabled:
+            self.core.invalidate_voice("Text-only mode enabled")
+            self.core.close_output_stream()
+            self.append("sys", "Text-only mode enabled (TTS voice output off).")
+        else:
+            self.append("sys", "TTS voice output enabled.")
+        self.core.check_services()
+
     def save_tts_backend_from_ui(self) -> None:
         label = self.tts_backend_var.get().strip()
         key = self.tts_label_to_key.get(label)
@@ -8703,6 +8831,19 @@ class App:
         self.core.tts = TTSAdapter(self.cfg, self.core.session)
         self.append("sys", f"TTS backend selected: {label}. Next utterance will use it.")
         self.core.check_services()
+
+    def save_temperament_from_ui(self) -> None:
+        from patches.temperament import resolve_temperament
+        temp = resolve_temperament(self.temperament_var.get())
+        self.cfg["director_temperament"] = temp.key
+        save_config(self.cfg)
+        self.temperament_var.set(temp.label)
+        self.temperament_summary_var.set(temp.summary)
+        try:
+            self.core.system_prompt = build_system_prompt(self.core.effective_director_profile(), self.core.private_lexicon)
+        except Exception:
+            pass
+        self.append("sys", f"Temperament selected: {temp.label} — {temp.summary}")
 
     def save_director_voice_from_ui(self) -> None:
         label = self.director_voice_var.get().strip()
@@ -8825,6 +8966,21 @@ class App:
         tts_label = s.get("TTS_label") or "TTS"
         llm_label = s.get("LLM_label") or "LLM"
         self.svc_var.set(f"Vector {yes(s.get('Vector'))}   {llm_label} {yes(s.get('Ollama'))}   {tts_label} {yes(s.get('TTS'))}   Xbox {yes(x)}")
+        hints = []
+        if not s.get("Ollama"):
+            hints.append("LLM offline — start LM Studio / Ollama / llama-server, then use Director Setup → Detect model.")
+        if not s.get("Vector"):
+            hints.append("Vector offline — start Vector 1A and enable Director API (port 11436).")
+        elif s.get("Vector_textures") == 0:
+            hints.append("Vector has no Texture profiles captured yet — Gwendolyn will use Symphony Mix & Focus until you capture them.")
+        if not s.get("TTS") and self.core.tts_enabled():
+            hints.append("TTS offline — start your TTS bridge or uncheck TTS in Director Setup for text-only mode.")
+        if hints:
+            self.preflight_hint_var.set("Pre-flight: " + "  ·  ".join(hints[:2]))
+            self.preflight_hint_label.configure(foreground="#b45309")
+        else:
+            self.preflight_hint_var.set("Pre-flight: Ready — all active services connected.")
+            self.preflight_hint_label.configure(foreground="#15803d")
 
     def on_close(self) -> None:
         self.controller.stop_event.set()

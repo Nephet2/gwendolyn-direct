@@ -28,9 +28,17 @@ LINE_MEMORY = 6          # a pooled line is not repeated within this many picks 
 _SAID = {}               # pool key -> deque of its recent picks
 
 
-def pick_line(key, pool, rng=random):
+def pick_line(key, pool, rng=random, core=None):
     """One line from `pool`, never one of the last few picked for `key` (the memory is one shorter
     than the pool, at most LINE_MEMORY, so a small pool still varies)."""
+    if core is not None and key in ('red_end', 'forced_red'):
+        try:
+            import temperament as _temp
+            picked = _temp.pick_stock_line(core, key, fallback=tuple(pool), rng=rng)
+            if picked:
+                return picked
+        except Exception:
+            pass
     pool = [p for p in pool if p]
     if not pool:
         return ''
@@ -993,12 +1001,12 @@ def _overlay_tick_locked(core, ov, now, log, band, trends):
     if phase['name'] == 'red':
         red_len = float(ov.get('red_len') or 60.0 * scale)
         if now - since >= red_len and (_game_idle(core) or now - since >= red_len + BACKSTOP_SECONDS * scale):
-            announce(core, 'baseline', pick_line('red_end', RED_END_LINES), log, offset=0.0, label=BASELINE_LABEL)
+            announce(core, 'baseline', pick_line('red_end', RED_END_LINES, core=core), log, offset=0.0, label=BASELINE_LABEL)
             return 'red_end'
         return None
     if phase['name'] == 'green' and now - since >= GREEN_MAX_SECONDS * scale:
         if _game_idle(core) or now - since >= (GREEN_MAX_SECONDS + BACKSTOP_SECONDS) * scale:
-            announce(core, 'red', pick_line('forced_red', FORCED_RED_LINES), log)
+            announce(core, 'red', pick_line('forced_red', FORCED_RED_LINES, core=core), log)
             return 'forced_red'
         return None
     # 2026-12-05: closing or winding down: heart and breathing readings are not acted on.

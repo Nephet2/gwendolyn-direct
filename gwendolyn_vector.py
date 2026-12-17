@@ -37,6 +37,8 @@ import creative_entry
 # How she speaks and what she is called on screen.
 from voice_style import install as install_voice_style
 install_voice_style(gw, gw.log)
+from temperament import install as install_temperament
+install_temperament(gw, gw.log)
 from persona_label import install as install_persona_label
 install_persona_label(gw, gw.log)
 # Turn reliability, strategy, persona, passages and the dynamic conductor.

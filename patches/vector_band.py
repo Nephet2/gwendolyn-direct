@@ -278,11 +278,53 @@ CONTEXT_NOTE = ("His heart rate and breathing are background: use them or ignore
                 "curiosity, mischief, or something he said.")
 
 
+def _orchestra_gate_allowed(state, allowed):
+    """Align autonomous level raises/drops with the funscript timeline, scheduled events & orchestra score."""
+    gated = dict(allowed or {'raise': True, 'lower': True})
+    if not isinstance(state, dict):
+        return gated, ''
+    orch = state.get('orchestra') or {}
+    stage = str(orch.get('stage') or '').strip().lower() if isinstance(orch, dict) else ''
+    tl = state.get('timeline') or {}
+    if isinstance(tl, dict) and tl.get('synced'):
+        now_w = tl.get('now') or {}
+        near_w = tl.get('next_10_seconds') or {}
+        far_w = tl.get('next_30_seconds') or {}
+        now_act = str(now_w.get('activity') or '').lower()
+        near_act = str(near_w.get('activity') or '').lower()
+        if (now_act and now_act != 'active') or (near_act and near_act != 'active'):
+            gated['raise'] = False
+        if stage != 'pre_peak_dip':
+            if (str(now_w.get('energy_band') or '').lower() == 'testing'
+                    or str(far_w.get('energy_trend') or '').lower() == 'building'):
+                gated['lower'] = False
+    tl_ev = state.get('timeline_events') or {}
+    if isinstance(tl_ev, dict) and tl_ev.get('enabled') and tl_ev.get('loaded'):
+        nxt = tl_ev.get('next_event_in_seconds')
+        if tl_ev.get('active') or (isinstance(nxt, (int, float)) and nxt <= 15.0):
+            gated['lower'] = False
+    rules = state.get('activity_rules') or {}
+    parts = []
+    cue = str(rules.get('narration_cue') or '').strip() if isinstance(rules, dict) else ''
+    if cue:
+        parts.append(cue)
+    if isinstance(orch, dict) and orch.get('available'):
+        for key in ('contrast_hint', 'counterpoint_hint'):
+            val = str(orch.get(key) or '').strip()
+            if val:
+                parts.append(val)
+    return gated, ' '.join(parts)
+
+
 def choose_level_cue(core, context, allowed=None):
     """level_overlay's supervisor seam for Vector: Primary only under the restricted profile. No move in
     the last 30 s before Vector's own ceiling, and none from stale levels (review I1)."""
-    allowed = allowed or {'raise': True, 'lower': True}
-    band = _vector_state(core).get('level_band') or {}
+    allowed = dict(allowed or {'raise': True, 'lower': True})
+    vstate = _vector_state(core)
+    allowed, scene_cue = _orchestra_gate_allowed(vstate, allowed)
+    if not allowed.get('raise') and not allowed.get('lower'):
+        return None
+    band = vstate.get('level_band') or {}
     left_in = band.get('positive_deadline_in_seconds')
     if left_in is not None and float(left_in) < CEILING_MARGIN_SECONDS * LO._scale(core):
         return None
@@ -300,7 +342,9 @@ def choose_level_cue(core, context, allowed=None):
     tease = vector_tease.prompt_note(core)   # 2026-12-05: sometimes a "don't think about..." tease
     if tease:
         prompt = prompt + '\n' + tease
-    extra = [CONTEXT_NOTE, vector_voice.notes_block(core), vector_voice.openings_block(core)]   # 2026-12-05
+    cue_note = (f'SCENE FEEL (coordinate Primary & Prostate balance and your tone with this; '
+                f'never mention Vector, rules, settings, or numbers): {scene_cue}') if scene_cue else ''
+    extra = [CONTEXT_NOTE, cue_note, vector_voice.notes_block(core), vector_voice.openings_block(core)]   # 2026-12-05
     prompt = prompt + ''.join('\n' + x for x in extra if x)
     messages = ([{'role': 'system', 'content': core.system_prompt + '\n\n' + narrative}]
                 + list(core.history[-8:]) + [{'role': 'user', 'content': prompt}])

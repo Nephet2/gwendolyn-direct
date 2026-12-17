@@ -1,0 +1,39 @@
+name: CI
+on:
+  push:
+    branches: [main, 'release/**']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt pyflakes
+      - name: Compile check
+        run: |
+          python -m compileall -q .
+      - name: Undefined-name lint (pyflakes)
+        shell: pwsh
+        run: |
+          $out = python -m pyflakes gwendolyn_direct.py gwendolyn_vector.py interactive_voice.py llm_presets.py patches/vector_fixes.py patches/vector_variety.py patches/vector_harmony.py patches/voice_runtime.py 2>&1
+          $undef = $out | Where-Object { $_ -match "undefined name" }
+          if ($undef) {
+            $undef | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
+          Write-Output "No undefined names found."
+      - name: Run core static assertions
+        run: |
+          python test_core.py
+      - name: Run unit and smoke tests
+        run: |
+          python -m unittest test_public_build.py test_restim_sensor_bridge.py test_vector_heart_tempo.py test_vector_patches.py test_llm_and_text_only.py test_temperament.py -v

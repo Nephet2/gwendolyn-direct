@@ -545,6 +545,27 @@ def install_finish(cls, log):
         return bool(original(text) or FINISH_EXTRA.search(str(text or '')))
     looks_like_finish_request._vector_fixes = True
     cls._looks_like_finish_request = staticmethod(looks_like_finish_request)
+
+    orig_handle = getattr(cls, '_handle_session_finish', None)
+    if orig_handle is not None and not getattr(orig_handle, '_vector_fixes', False):
+        def handle_session_finish(self, text, timings):
+            if (
+                getattr(self, '_vf_session_closed', False)
+                and not getattr(self, 'session_finish_pending', False)
+                and cls._looks_like_finish_request(text)
+            ):
+                log('PATCH vector_fixes post-closure farewell (skipped repeat shutdown)')
+                try:
+                    import temperament as _temp
+                    reply = _temp.pick_stock_line(self, 'farewell')
+                except Exception:
+                    reply = ''
+                reply = reply or "You're very welcome. Everything is already stopped and saved — rest well, and I'll see you next time."
+                self._emit_local_turn(text, reply, timings, 'CLOSE')
+                return True
+            return orig_handle(self, text, timings)
+        handle_session_finish._vector_fixes = True
+        cls._handle_session_finish = handle_session_finish
     return True
 
 
@@ -640,6 +661,14 @@ def arming_line(core, reply, log, rng=random):
     text = str(reply or '')
     if not ARMING_SENTENCE.search(text):
         return reply
+    try:
+        import temperament as _temp
+        picked = _temp.pick_stock_line(core, 'arming', fallback=ARMING_LINES, rng=rng)
+    except Exception:
+        picked = ''
+    if picked:
+        log('PATCH vector_fixes arming line (temperament)')
+        return ARMING_SENTENCE.sub(lambda _m: picked, text, count=1)
     last = getattr(core, '_vf_last_arming', None)
     index = rng.choice([i for i in range(len(ARMING_LINES)) if i != last])
     core._vf_last_arming = index
@@ -658,6 +687,7 @@ def install_quiet_handoff(gw, cls, log):
         if voice_prefix == 'VECTOR-AUTO':
             reply = arming_line(self, reply, log)
         if voice_prefix == 'HANDOFF' and getattr(gw, 'SESSION_MODE', 'vector') == 'vector':
+            self._vf_session_closed = True
             quiet = quiet_handoff(reply)
             if quiet != reply:
                 log('PATCH vector_fixes handoff file not read out')

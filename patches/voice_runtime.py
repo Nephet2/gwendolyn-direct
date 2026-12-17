@@ -608,6 +608,8 @@ def _register_breeze_voice(session, adapter, settings):
 def install_streaming(gw):
     original=gw.GwendolynCore._speak_now
     def speak(self,text,timings,voice_id,generation,announcement_receipt=0,post_signal_action=None):
+        if not bool(self.cfg.get('tts_enabled', True)):
+            return original(self,text,timings,voice_id,generation,announcement_receipt,post_signal_action)
         backend=self.tts.backend().key
         if backend not in ('breeze','pocket','phonon','zonos'):
             return original(self,text,timings,voice_id,generation,announcement_receipt,post_signal_action)
@@ -689,6 +691,7 @@ def install_streaming(gw):
                         if not valid() or abort.is_set(): return
                         seg = heard.record_segment_start(voice_id, produced_bytes) if (heard and hasattr(heard, 'record_segment_start')) else None
                         retried = False
+                        busy_retries = 0
                         while True:
                             if breeze_key and breeze_delivery is not None:
                                 _mood, _inst, _scale = breeze_delivery
@@ -699,9 +702,16 @@ def install_streaming(gw):
                                 _cur_breeze['seed'] = breeze_base_seed
                                 adapter.config = dict(self.cfg, tts_backends=dict(self.cfg.get('tts_backends') or {}, breeze=_cur_breeze))
                             with adapter.request(chunk,voice_id,index,timeout=(3,90)) as response:
-                                if breeze_key and not retried and getattr(response, 'status_code', 200) in (400, 404):
+                                status_code = getattr(response, 'status_code', 200)
+                                if breeze_key and not retried and status_code in (400, 404):
                                     retried = True
                                     ensure_breeze_voice(force=True)
+                                    continue
+                                if breeze_key and status_code == 409 and busy_retries < 8:
+                                    busy_retries += 1
+                                    if not valid() or abort.is_set():
+                                        return
+                                    time.sleep(0.25)
                                     continue
                                 response.raise_for_status()
                                 if 'audio/pcm' not in response.headers.get('Content-Type',''):

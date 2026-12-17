@@ -26,6 +26,13 @@ PREFER = {
     'peak': ('mcb_edge', 'clutch_spike', 'cum', 'mcb_throb', 'shiver', 'tap_tap'),
     'calm': ('breath', 'heartbeat', 'caress', 'mcb_calm', 'clutch_tranquil', 'mcb_release'),
 }
+# Hard exclusions so an autonomous pick never clashes with the script's dramatic phase.
+EXCLUDE = {
+    'peak': frozenset({'mcb_release', 'mcb_calm', 'clutch_tranquil', 'breath', 'caress'}),
+    'building': frozenset({'mcb_release', 'mcb_calm', 'clutch_tranquil'}),
+    'calm': frozenset({'clutch_spike', 'mcb_edge', 'cum', 'mcb_orgasm_countdown', 'mcb_throb'}),
+}
+TIMELINE_EVENT_YIELD_SECONDS = 45.0
 PREFER_WEIGHT = 4.0
 REST_DECLINE_FRESH = 20.0          # seconds a resting refusal colours her confirmation
 EFFECT_PATHS = ('/v1/event/trigger', '/v1/effect')
@@ -103,9 +110,17 @@ def install(gw, log=print):
         state, events = read_state(core)
         if isinstance(state, dict):
             core._vector_lookahead_state = state
-            if getattr(_local, 'autonomous', False) and moment(state) == 'rest' and not events.get('active'):
-                events = {**events, 'active': ['(script resting)']}
-                log(f'{TAG} autonomous effect waits: the script is resting')
+            if getattr(_local, 'autonomous', False) and not events.get('active'):
+                if moment(state) == 'rest':
+                    events = {**events, 'active': ['(script resting)']}
+                    log(f'{TAG} autonomous effect waits: the script is resting')
+                else:
+                    tl_ev = state.get('timeline_events') or {}
+                    if isinstance(tl_ev, dict) and tl_ev.get('enabled') and tl_ev.get('loaded'):
+                        nxt = tl_ev.get('next_event_in_seconds')
+                        if tl_ev.get('active') or (isinstance(nxt, (int, float)) and nxt <= TIMELINE_EVENT_YIELD_SECONDS):
+                            events = {**events, 'active': ['(timeline event scheduled)']}
+                            log(f'{TAG} autonomous effect yields to scheduled timeline event (next in {nxt}s)')
         return state, events
     VE._events_state = _events_state
 
@@ -131,9 +146,10 @@ def install(gw, log=print):
         available = getattr(core, '_vector_effects_available', None)
         recent = set(VE._st(core, 0.0)['recent'])
         left = remaining(state)
+        excluded = EXCLUDE.get(kind, frozenset())
         choices = []
         for event in VE.EVENTS:
-            if event in not_autonomous or event in recent:
+            if event in not_autonomous or event in recent or event in excluded:
                 continue
             if event in spans and available is not None and event not in available:
                 continue
