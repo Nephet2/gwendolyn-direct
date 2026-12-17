@@ -22,15 +22,23 @@ jobs:
         run: |
           python -m compileall -q .
       - name: Undefined-name lint (pyflakes)
-        shell: pwsh
         run: |
-          $out = python -m pyflakes gwendolyn_direct.py gwendolyn_vector.py interactive_voice.py llm_presets.py patches/vector_fixes.py patches/vector_variety.py patches/vector_harmony.py patches/voice_runtime.py 2>&1
-          $undef = $out | Where-Object { $_ -match "undefined name" }
-          if ($undef) {
-            $undef | ForEach-Object { Write-Error $_ }
-            exit 1
-          }
-          Write-Output "No undefined names found."
+          python -c "
+          import sys
+          from pyflakes.api import checkPath
+          from pyflakes.messages import UndefinedName
+          class R:
+              bad = 0
+              def unexpectedError(self, f, msg): print(f, msg); self.bad += 1
+              def syntaxError(self, f, msg, l, o, t): print(f, l, msg); self.bad += 1
+              def flake(self, m):
+                  if isinstance(m, UndefinedName):
+                      print(m); self.bad += 1
+          r = R()
+          for p in ['gwendolyn_direct.py','gwendolyn_vector.py','interactive_voice.py','llm_presets.py','patches/vector_fixes.py','patches/vector_variety.py','patches/vector_harmony.py','patches/voice_runtime.py','patches/temperament.py']:
+              checkPath(p, r)
+          sys.exit(1 if r.bad else 0)
+          "
       - name: Run core static assertions
         run: |
           python test_core.py
