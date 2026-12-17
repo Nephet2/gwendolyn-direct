@@ -91,7 +91,7 @@ OPTIONS = {  # the app's tool enums (gwendolyn_direct TOOLS), used when its sche
                                                          'Deep Undertow', 'Bright Counterpoint', 'Contrary Motion',
                                                          'Tidal Swell (lagging)'], 'prostate harmony {}'),
 }
-ADVERTISED = ('symphony_mix', 'prostate_harmony')   # offered only as far as Vector itself lists them
+ADVERTISED = ('texture', 'variation', 'symphony_mix', 'prostate_harmony')   # offered only as far as Vector itself lists them
 REROLL = ("VARIETY RETRY: {rejected} is already in place or was just used, so it would change nothing. Reply again "
           "in character, in the same form, with ONE different change chosen from: {options}.")
 
@@ -137,7 +137,11 @@ def _advertised(core, key):
     if key not in ADVERTISED or not isinstance(semantic, dict):
         return None
     entry = semantic.get(key)
-    return list(entry.get('available') or entry.get('all_labels') or []) if isinstance(entry, dict) else []
+    if not isinstance(entry, dict):
+        return []
+    if 'available' in entry and entry['available'] is not None:
+        return list(entry['available'])
+    return list(entry.get('all_labels') or [])
 
 
 def fresh_values(core, gw, tool):

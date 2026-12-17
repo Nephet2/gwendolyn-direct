@@ -556,6 +556,11 @@ def install_finish(cls, log):
 # 2. A body word paired with itself ("your X and your X") is dropped from her text.
 # 3. Her body words had drifted to places with no electrodes; a note says where stimulation is felt,
 #    from the electrode maps in the director profile.
+STOP_CLAIM = re.compile(
+    r"\b(?:the )?vector(?:\s+session)?\s+(?:is|has been|has|was)\s+(?:now\s+|all\s+|fully\s+)?"
+    r"(?:stopped|closed|shut\s*down|switched\s+off|turned\s+off|off|ended|finished|paused|silent)\b", re.I)
+SELF_PAIR = re.compile(r"\b(?:your|my|his|her)\s+([a-z]+)\s+(?:and|with|to|against|&)\s+(?:your|my|his|her)\s+\1\b",
+                       re.I)
 BODY_NOTE = ("WHERE IT IS FELT: stimulation is felt only where the electrodes are, as the electrode maps in this prompt describe. Body parts with no electrode are only things you can see or tease about, never where the signal is. When a mix plays the two outputs against each other, name the two electrodes.")
 
 

@@ -136,7 +136,9 @@ def advertised(state, key):
     entry = semantic.get(key)
     if not isinstance(entry, dict):
         return []
-    return list(entry.get('available') or entry.get('all_labels') or [])
+    if 'available' in entry and entry['available'] is not None:
+        return list(entry['available'])
+    return list(entry.get('all_labels') or [])
 
 
 def supported(state):
