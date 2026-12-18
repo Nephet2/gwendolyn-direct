@@ -7,7 +7,7 @@ PULSE_TOOL='vector_secondary_pulse'
 def control_intent(text):
     t=re.sub(r'[^a-z0-9+%.\-]+',' ',str(text).lower()).strip()
     # Discussion, reported sensation and requests for narration are not controls.
-    if re.search(r'\b(?:tell|describe|narrate|story|talk|conversation|topic|explain|imagine|remember|why|what would|what can)\b',t):return False
+    if re.search(r'\b(?:tell|describe|narrate|story|talk|conversation|topic|explain|imagine|remember|why|what would|what can|report|read[\s\-]+only|no changes?)\b',t):return False
     if re.match(r'^(?:yes|no|i feel|i felt|it feels|that feels|i like|i love|i prefer|i think|i was|i am|i m)\b',t) and not re.search(r'\b(?:please (?:set|change|raise|lower)|yes (?:please )?(?:do it|go ahead)|set (?:the )?(?:pulse|texture|volume))\b',t):return False
     if re.fullmatch(r'(?:please )?(?:stop|hold|pause|resume|neutral)(?: (?:vector|output|everything|now|immediately|please)){0,3}',t):return True
     if re.search(r'\b(?:don t|do not|not a request|leave|keep.*unchanged)\b',t):return False

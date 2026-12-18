@@ -99,6 +99,14 @@ install_care(gw, gw.log, lo=vector_band.LO, mode='vector')   # last
 from arc_memory import install as install_arc_memory
 install_arc_memory(gw, root=PATCHES, log=gw.log)
 
+# Outermost safety guard: read-only / diagnostic / prohibited-change prompts never trigger fast-path tools.
+_wrapped_direct_action = gw.direct_vector_action
+def _guarded_direct_vector_action(text, vector_stopped=False):
+    if gw.is_read_only_or_prohibited_request(text):
+        return None
+    return _wrapped_direct_action(text, vector_stopped=vector_stopped)
+gw.direct_vector_action = _guarded_direct_vector_action
+
 original_voice_panel = creative_entry.voice_panel
 
 

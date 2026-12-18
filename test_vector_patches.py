@@ -96,6 +96,26 @@ class VectorPatchesRegressionTests(unittest.TestCase):
         self.assertIn("director_controls", parsed)
         self.assertNotIn("timeline", parsed)
 
+    def test_read_only_diagnostic_prompt_never_triggers_direct_action_or_control_intent(self) -> None:
+        import dialogue_policy
+        import gwendolyn_direct as gw
+
+        prompt = (
+            "Report the current Vector engine state, running status, output status, "
+            "Primary and Prostate ReStim connection status, and available Texture and Variation profiles. "
+            "Use confirmed API data only. Do not execute or propose any changes."
+        )
+        self.assertTrue(gw.is_read_only_or_prohibited_request(prompt))
+        self.assertIsNone(gw.direct_vector_action(prompt))
+        self.assertFalse(dialogue_policy.control_intent(prompt))
+
+        # Genuine explicit commands continue to match cleanly
+        self.assertEqual(
+            gw.direct_vector_action("Please switch to Prostate Focus"),
+            ("vector_set_bottom_focus", {"bottom_focus": "Prostate Focus"}),
+        )
+        self.assertEqual(gw.direct_vector_action("turn Vector off"), ("vector_stop", {}))
+
 
 if __name__ == "__main__":
     unittest.main()

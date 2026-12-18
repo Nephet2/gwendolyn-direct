@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.51.1-alpha1"
+APP_VERSION = "0.51.2-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -875,10 +875,31 @@ def semantic_custom_event(text: str) -> Optional[str]:
     return None
 
 
+READ_ONLY_PROHIBITION_RE = re.compile(
+    r"\b(?:"
+    r"(?:do not|don t|never|avoid)\s+(?:execute|run|apply|make|trigger|perform|propose|suggest|change|modify|alter|touch)\b"
+    r"|no\s+(?:changes?|modifications?|actions?|tool\s+calls?|state\s+changes?)\b"
+    r"|read\s+only\b"
+    r"|without\s+(?:making|executing|applying|proposing)\s+(?:any\s+)?(?:changes?|actions?)\b"
+    r"|(?:report|tell me|show me|list|describe|summarize|summarise|check|what is|what are)\s+(?:the\s+)?(?:current\s+)?"
+    r"(?:vector\s+)?(?:engine\s+state|running\s+status|output\s+status|connection\s+status|status|state|available\s+(?:texture|variation|profiles?|settings?))\b"
+    r")",
+    re.I,
+)
+
+
+def is_read_only_or_prohibited_request(text: str) -> bool:
+    """True when the utterance asks for a read-only/diagnostic report or explicitly prohibits changes."""
+    t = norm_words(text)
+    return bool(t and READ_ONLY_PROHIBITION_RE.search(t))
+
+
 def direct_vector_action(text: str, vector_stopped: bool = False) -> Optional[Tuple[str, Dict[str, Any]]]:
     """Conservative deterministic fast-path for clear commands. General language goes to qwen tools."""
     t = norm_words(text)
     if not t:
+        return None
+    if is_read_only_or_prohibited_request(t):
         return None
 
     # Anatomical words also occur constantly in ordinary sensation reports. Only
