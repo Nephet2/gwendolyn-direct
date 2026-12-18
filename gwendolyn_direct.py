@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.51.0-alpha1"
+APP_VERSION = "0.51.1-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -3293,6 +3293,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "engine_state": s.get("engine_state") or s.get("engine"),
             "output_enabled": s.get("output_enabled"),
             "running": s.get("running"),
+            "restim": s.get("restim"),
+            "activity_rules": s.get("activity_rules"),
             "instance_pulses": s.get("instance_pulses"),
             "capabilities": s.get("capabilities"),
             "preset": s.get("preset"),
@@ -3350,10 +3352,25 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 "restim_sensor_response": self.vector_sensor_snapshot(),
                 **compact,
             }
-            return json.dumps(prompt_state, ensure_ascii=False, separators=(",", ":"))[:8000]
+            return self._bounded_live_json(prompt_state, limit=8000)
         except Exception as e:
             self.last_live_state = {}
             return json.dumps({"vector_state_unavailable": str(e)})
+
+    @staticmethod
+    def _bounded_live_json(prompt_state: Dict[str, Any], limit: int = 8000) -> str:
+        """Serialize live state to valid JSON within *limit* chars without mid-structure truncation."""
+        raw = json.dumps(prompt_state, ensure_ascii=False, separators=(",", ":"))
+        if len(raw) <= limit:
+            return raw
+        trimmed = dict(prompt_state)
+        for drop_key in ("focus_history", "rolling_variety", "future", "instance_pulses", "timeline", "custom_events"):
+            if drop_key in trimmed:
+                trimmed.pop(drop_key, None)
+                raw = json.dumps(trimmed, ensure_ascii=False, separators=(",", ":"))
+                if len(raw) <= limit:
+                    return raw
+        return json.dumps(trimmed, ensure_ascii=False, separators=(",", ":"))
 
     def director_control_context(self, state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Expose current settings and only meaningful semantic alternatives.
@@ -3371,6 +3388,12 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "variation": ["Still", "Subtle", "Normal", "Lively", "Wild"],
             "symphony_mix": ["Balanced Classic", "Contrary Motion", "Call & Response", "Anchored Groove"],
         }
+        sem_caps = ((state.get("capabilities") or {}).get("commands") or {}).get("semantic")
+        if isinstance(sem_caps, dict):
+            for key in list(choices):
+                entry = sem_caps.get(key)
+                if isinstance(entry, dict) and "available" in entry and entry["available"] is not None:
+                    choices[key] = [str(v) for v in entry["available"]]
         from gwendolyn_vacuglide import control_context
         hardware = control_context(self.profile, current, choices)
         available: Dict[str, List[str]] = {}

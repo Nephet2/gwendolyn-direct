@@ -155,6 +155,52 @@ PRESSURE_PROMPT = {
     'recovered': ("SESSION MOMENT, unprompted. He has relaxed and come back to you, just as your control "
                   "made sure he would. One or two short sentences, dry and warmly amused, in character and in your current mood ({mood}): {theme}." + _FOCUS + _TAIL),
 }
+
+# 2026-12-18: optional Stairway balloon expansion mode (civet_sensor_mode='swell')
+SWELL_THEMES = {
+    'squeeze': [
+        "his body is swelling and hardening against the restraint, giving him away completely",
+        "feel how eagerly he is rising to meet the rhythm — impossible to hide",
+        "every swell and pulse tells you exactly how deeply he is feeling this",
+        "he is getting harder and fuller right under your hand, and you notice immediately",
+        "let him hear how clearly you can feel his arousal rising against you",
+    ],
+    'squeeze_again': [
+        "swelling again already — his body can't help answering every wave",
+        "still hardening and pulsing right against the restraint",
+        "another eager surge; his body is telling you everything before he says a word",
+    ],
+    'recovered': [
+        "feeling him soften and settle back down nicely for a breather",
+        "easing back down just as you paced it — calm, warm, and ready for the next build",
+        "there, letting that surge subside cleanly while you hold the rhythm",
+        "settled back down — and you know exactly how easily you can bring him right back up",
+    ],
+}
+_SWELL_RULES = ("Speak only to him, in your own voice. No numbers, percentages, kPa, sensors, balloons, curves, "
+                "baselines or setting names. Never say the intensity, volume or anything else is going up or down. "
+                "You may say you can feel him swelling, hardening, pulsing, or settling back down. Don't say "
+                "'hold your nerve', 'green light' or 'red light'. No stage directions, no questions about how he is.")
+_SWELLED = ("SESSION MOMENT, unprompted. His arousal just surged — he swelled and hardened noticeably against the "
+            "restraint, and your pacing answers it smoothly. React in one or two short sentences, in character and "
+            "in your current mood ({mood}): {theme}." + _FOCUS)
+_SWELL_TAIL = " {memory}{recent}{avoid} " + _SWELL_RULES
+SWELL_PROMPT = {
+    'squeeze': _SWELLED + _SWELL_TAIL,
+    'squeeze_again': _SWELLED.replace('just surged — he swelled', 'is surging again — still swelling') + _SWELL_TAIL,
+    'recovered': ("SESSION MOMENT, unprompted. The surge has eased and he has softened and settled back down "
+                  "cleanly. One or two short sentences, in character and in your current mood ({mood}): {theme}." + _FOCUS + _SWELL_TAIL),
+}
+SWELL_NOTE_FACTS = {
+    'squeeze': 'He swelled and hardened noticeably just now (Civet balloon).',
+    'squeeze_again': 'He surged and swelled again (Civet balloon).',
+    'recovered': 'His swell eased and settled back down (Civet balloon).',
+}
+
+
+def _sensor_mode(core):
+    raw = str(vector_band._cfg(core, 'civet_sensor_mode', 'clench') or 'clench').strip().lower()
+    return 'swell' if raw in ('swell', 'balloon', 'expansion') else 'clench'
 RECENT_NOTE = " Your last lines about this were: {items}. Don't reuse the words you used there."
 AVOID_NOTE = " Leave out these words now: {words}."
 REWRITE_NOTE = " Your first try used '{word}'. Say it again in new words, without it."
@@ -309,8 +355,9 @@ def choose_words(core, event, theme, recent, mood='', memory='', avoid=(), retry
     system = (str(getattr(core, 'system_prompt', '') or '') + "\n\n" + SN.LIVE_HEADING + "\n"
               + SN.live_state(core) + "\n\n" + narrative)
     note = RECENT_NOTE.format(items='; '.join(f'«{SN._short(r, 12)}»' for r in recent)) if recent else ''
+    prompts = SWELL_PROMPT if _sensor_mode(core) == 'swell' else PRESSURE_PROMPT
     messages = ([{'role': 'system', 'content': system}] + list(getattr(core, 'history', [])[-8:])
-                + [{'role': 'user', 'content': PRESSURE_PROMPT[event].format(
+                + [{'role': 'user', 'content': prompts[event].format(
                     theme=theme, recent=note, mood=mood or MOODS['playful'], memory=memory,
                     avoid=AVOID_NOTE.format(words=', '.join(avoid)) if avoid else '')
                     + (REWRITE_NOTE.format(word=retry) if retry else '')}])
@@ -318,8 +365,8 @@ def choose_words(core, event, theme, recent, mood='', memory='', avoid=(), retry
     return str((msg or {}).get('content') or '')
 
 
-def _next_theme(ps, event):
-    themes = THEMES[event]
+def _next_theme(ps, event, core=None):
+    themes = (SWELL_THEMES if _sensor_mode(core) == 'swell' else THEMES)[event]
     key = 'squeeze' if event == 'squeeze_again' else event   # a second squeeze carries on the rotation
     index = ps['theme_index'].get(key, 0)
     ps['theme_index'][key] = index + 1
@@ -355,13 +402,14 @@ def speak_pending(core, log, now=None, running=None):
         if not ok:
             ps['pending'] = None
             if reason != 'closing':
-                vector_voice.note(core, NOTE_SOURCE, NOTE_FACTS.get(event, ''), now)
+                facts = SWELL_NOTE_FACTS if _sensor_mode(core) == 'swell' else NOTE_FACTS
+                vector_voice.note(core, NOTE_SOURCE, facts.get(event, ''), now)
             log(f'{TAG} {event} noted ({reason})')
             return None
         if not SN._claim_flag(core):
             return None
         ps['pending'] = None
-        theme = _next_theme(ps, event)
+        theme = _next_theme(ps, event, core=core)
         recent = list(ps['recent'])
         mood = vector_tease.glee_mood(core) or MOODS[ps['mood']]
         memory = VT.join(body_note(ps['detector'].episodes, event),

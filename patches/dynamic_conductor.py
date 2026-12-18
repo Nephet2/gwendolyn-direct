@@ -238,7 +238,15 @@ def install(gw):
             finally:self.dynamic_thread.json_decision=False
         cls.ollama_chat=chat
     original_interval=cls.vector_autonomous_interval_seconds
-    cls.vector_autonomous_interval_seconds=lambda self: max(15,min(180,float(self.cfg.get('dynamic_conductor_review_seconds',45)))) if self.cfg.get('dynamic_conductor',True) else original_interval(self)
+    def _effective_interval(self):
+        base=(max(15,min(180,float(self.cfg.get('dynamic_conductor_review_seconds',45))))
+              if self.cfg.get('dynamic_conductor',True) else original_interval(self))
+        state=getattr(self,'last_live_state',None)
+        rules=state.get('activity_rules') if isinstance(state,dict) else None
+        if isinstance(rules,dict) and rules.get('enabled'):
+            return max(base,float(self.cfg.get('activity_rules_backoff_seconds',240.0)))
+        return base
+    cls.vector_autonomous_interval_seconds=_effective_interval
     original_generates=cls.vector_autonomous_generates_motion
     cls.vector_autonomous_generates_motion=lambda self:False if self.cfg.get('dynamic_conductor',True) else original_generates(self)
     original_run=cls._run_proactive_proposal

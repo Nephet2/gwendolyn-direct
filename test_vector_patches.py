@@ -61,6 +61,41 @@ class VectorPatchesRegressionTests(unittest.TestCase):
         }
         self.assertEqual(vector_harmony.advertised(legacy_state, "symphony_mix"), ["Anchored Groove"])
 
+    def test_director_control_context_compact_state_and_bounded_json(self) -> None:
+        import json
+        import gwendolyn_direct as gw
+
+        core = object.__new__(gw.GwendolynCore)
+        core.profile = {}
+        core.current_vector_semantic = {}
+        core.last_live_state = {}
+        state = {
+            "engine_state": "Stopped",
+            "output_enabled": False,
+            "running": False,
+            "restim": {"primary_connected": False, "prostate_connected": False},
+            "capabilities": {
+                "commands": {
+                    "semantic": {
+                        "texture": {"available": [], "all_labels": ["Smoothest", "Normal"]},
+                        "variation": {"available": ["Subtle"], "all_labels": ["Still", "Subtle", "Wild"]},
+                    }
+                }
+            },
+        }
+        compact = core.compact_state(state)
+        self.assertEqual(compact["restim"], {"primary_connected": False, "prostate_connected": False})
+        ctx = core.director_control_context(compact)
+        self.assertEqual(ctx["meaningful_alternatives"]["texture"], [])
+        self.assertEqual(ctx["meaningful_alternatives"]["variation"], ["Subtle"])
+
+        huge = {"director_controls": ctx, "restim": compact["restim"], "timeline": {"blob": "x" * 9000}}
+        out = core._bounded_live_json(huge, limit=8000)
+        parsed = json.loads(out)  # guaranteed valid JSON
+        self.assertIn("restim", parsed)
+        self.assertIn("director_controls", parsed)
+        self.assertNotIn("timeline", parsed)
+
 
 if __name__ == "__main__":
     unittest.main()

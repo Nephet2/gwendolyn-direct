@@ -26,8 +26,8 @@ assert 'Response verbosity' in src
 print('v0.15 static assertions: PASS')
 
 # v0.16 stop/resume routing and grounding (static)
-assert 'vector\\s+off' in src or 'vector\s+off' in src
-assert 'turn|switch' in src and 'it\\s+off' in src or 'it\s+off' in src
+assert r'vector\s+off' in src
+assert 'turn|switch' in src and r'it\s+off' in src
 assert 'Vector stop acknowledged but engine_state' in src
 assert "Vector resume acknowledged but engine_state is still 'Stopped'" in src
 assert 'never narrate it as successful' in src
@@ -47,7 +47,7 @@ assert 'authoritative media time' in prompt
 print('v0.18 direct-player timeline assertions: PASS')
 
 src = Path('gwendolyn_direct.py').read_text(encoding='utf-8')
-assert 'APP_VERSION = "0.51.0-alpha1"' in src
+assert 'APP_VERSION = "0.51.1-alpha1"' in src
 assert 'SESSION FINISH requested; awaiting closing reflection' in src
 assert 'SESSION FINISH confirmed; {controller} stopped before farewell' in src
 assert 'self.execute_tool("vector_stop", {})' in src
