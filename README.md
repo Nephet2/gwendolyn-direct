@@ -26,6 +26,8 @@ What's new since v0.46: [RELEASE_NOTES_v0.50.md](RELEASE_NOTES_v0.50.md).
 
 ## Setup
 
+New to the full stack? Start with the [Step-by-Step Setup Guide](SETUP_GUIDE.md) (MultiFunPlayer → Primary & Prostate ReStim → Vector 1A → Gwendolyn Direct).
+
 1. Download or clone this repository into a normal writable folder.
 2. Run `SETUP_GWENDOLYN.bat`. It creates `.venv` and your local copies of the four `*.example.json` files.
 3. **Model:** follow [docs/MODEL_SERVER_SETUP.md](docs/MODEL_SERVER_SETUP.md) to get llama.cpp and Gemma 4 12B StyleTune (Q4_K_M), then run `START_MODEL.bat`.
