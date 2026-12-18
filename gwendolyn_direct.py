@@ -876,13 +876,20 @@ def semantic_custom_event(text: str) -> Optional[str]:
 
 
 READ_ONLY_PROHIBITION_RE = re.compile(
-    r"\b(?:"
-    r"(?:do not|don t|never|avoid)\s+(?:execute|run|apply|make|trigger|perform|propose|suggest|change|modify|alter|touch)\b"
-    r"|no\s+(?:changes?|modifications?|actions?|tool\s+calls?|state\s+changes?)\b"
-    r"|read\s+only\b"
-    r"|without\s+(?:making|executing|applying|proposing)\s+(?:any\s+)?(?:changes?|actions?)\b"
-    r"|(?:report|tell me|show me|list|describe|summarize|summarise|check|what is|what are)\s+(?:the\s+)?(?:current\s+)?"
-    r"(?:vector\s+)?(?:engine\s+state|running\s+status|output\s+status|connection\s+status|status|state|available\s+(?:texture|variation|profiles?|settings?))\b"
+    r"(?:"
+    r"\b(?:do not|don t|never|avoid|refrain from)\s+(?:execute|run|apply|make|trigger|perform|propose|suggest|change|modify|alter|touch|adjust|switch|set|enable|disable|stop|start)\b"
+    r"|\bno\s+(?:changes?|modifications?|actions?|tool\s+calls?|state\s+changes?|adjustments?)\b"
+    r"|\bread\s+only\b"
+    r"|\bnot\s+a\s+(?:control\s+)?(?:request|command)\b"
+    r"|\bwithout\s+(?:making|executing|applying|proposing|changing|modifying|altering|triggering)\b"
+    r"|\b(?:keep|leave)\s+(?:everything|all|it|vector|output|settings?|things|the\s+current\s+state)\s+(?:unchanged|as\s+is|alone|the\s+same)\b"
+    r"|\b(?:report|tell me|show me|list|describe|summarize|summarise|check|verify|inspect)\s+"
+    r"(?:if|whether|what|which|how|(?:the\s+)?(?:current\s+)?(?:vector\s+)?(?:engine\s+state|running\s+status|output\s+status|connection\s+status|status|state|available\s+(?:texture|variation|profiles?|settings?)|top\s+focus|bottom\s+focus|texture|variation|stroke(?:\s+range)?|tempo|rolling\s+variety|depth\s+spread|moving\s+focus|symphony(?:\s+mix)?|preset|restim|primary|prostate|secondary))\b"
+    r"|\bconfirm\s+(?:if|whether|what|which|(?:the\s+)?(?:current\s+)?(?:vector\s+)?(?:engine\s+state|running\s+status|output\s+status|connection\s+status|status|state))\b"
+    r"|^(?:is|are|was|were|has|have|does|do)\s+(?:the\s+)?(?:vector|engine|output|primary|prostate|secondary|restim|rolling\s+variety|depth\s+spread|moving\s+focus|top\s+focus|bottom\s+focus|texture|variation|stroke(?:\s+range)?|tempo|symphony(?:\s+mix)?|preset|neutral|it|we|anything)\b"
+    r"|^(?:what|which)\s+(?:is|s|are|was|were|texture|variation|focus|top|bottom|profile|profiles|preset|presets|mode|state|status|settings?|options?|choices?|available|stroke|tempo|symphony)\b"
+    r"|\b(?:what\s+(?:is|s|are))\s+(?:the\s+)?(?:current\s+)?(?:vector\s+)?(?:engine\s+state|running\s+status|output\s+status|connection\s+status|status|state|available|active|top\s+focus|bottom\s+focus|focus|texture|variation|stroke(?:\s+range)?|tempo|rolling\s+variety|depth\s+spread|moving\s+focus|symphony(?:\s+mix)?|preset|profile|profiles|settings?)\b"
+    r"|\bis\s+(?:the\s+)?(?:vector|engine|output|rolling\s+variety|depth\s+spread|moving\s+focus|primary\s+restim|prostate\s+restim|secondary\s+restim|prostate|primary|secondary)\s+(?:on|off|enabled|disabled|running|stopped|active|paused|connected|disconnected|in\s+neutral)\b"
     r")",
     re.I,
 )

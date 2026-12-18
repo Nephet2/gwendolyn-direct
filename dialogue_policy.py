@@ -7,10 +7,12 @@ PULSE_TOOL='vector_secondary_pulse'
 def control_intent(text):
     t=re.sub(r'[^a-z0-9+%.\-]+',' ',str(text).lower()).strip()
     # Discussion, reported sensation and requests for narration are not controls.
-    if re.search(r'\b(?:tell|describe|narrate|story|talk|conversation|topic|explain|imagine|remember|why|what would|what can|report|read[\s\-]+only|no changes?)\b',t):return False
+    if re.search(r'\b(?:tell|describe|narrate|story|talk|conversation|topic|explain|imagine|remember|why|what would|what can|report|read[\s\-]+only|no changes?|check if|check whether|verify if|verify whether)\b',t):return False
+    if re.match(r'^(?:is|are|was|were|what|which)\b',t):return False
+    if re.search(r'\bis (?:the )?(?:vector|engine|output|rolling variety|depth spread|moving focus|primary restim|prostate restim|secondary restim|prostate|primary|secondary) (?:on|off|enabled|disabled|running|stopped|active|paused|connected|disconnected|in neutral)\b',t):return False
     if re.match(r'^(?:yes|no|i feel|i felt|it feels|that feels|i like|i love|i prefer|i think|i was|i am|i m)\b',t) and not re.search(r'\b(?:please (?:set|change|raise|lower)|yes (?:please )?(?:do it|go ahead)|set (?:the )?(?:pulse|texture|volume))\b',t):return False
     if re.fullmatch(r'(?:please )?(?:stop|hold|pause|resume|neutral)(?: (?:vector|output|everything|now|immediately|please)){0,3}',t):return True
-    if re.search(r'\b(?:don t|do not|not a request|leave|keep.*unchanged)\b',t):return False
+    if re.search(r'\b(?:don t|do not|never|avoid|without (?:making|executing|applying|proposing|changing|modifying)|not a (?:control )?(?:request|command)|leave|keep.*(?:unchanged|as is|alone|the same))\b',t):return False
     verb=re.search(r'\b(?:set|change|adjust|switch|increase|decrease|raise|lower|reduce|restore|reset|apply|enable|disable|turn|make|use|start|stop|hold|resume|narrow|widen|double|halve)\b',t)
     dimension=re.search(r'\b(?:vector|pulse|width|rate|rise|texture|smooth\w*|rough\w*|stronger|weaker|variation|volume|intensity|focus|tempo|stroke|modulation|signal|lane|carrier|secondary|primary|prostate|bottom|top)\b',t)
     if verb and dimension:return True

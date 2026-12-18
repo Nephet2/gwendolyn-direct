@@ -100,21 +100,50 @@ class VectorPatchesRegressionTests(unittest.TestCase):
         import dialogue_policy
         import gwendolyn_direct as gw
 
-        prompt = (
-            "Report the current Vector engine state, running status, output status, "
-            "Primary and Prostate ReStim connection status, and available Texture and Variation profiles. "
-            "Use confirmed API data only. Do not execute or propose any changes."
-        )
-        self.assertTrue(gw.is_read_only_or_prohibited_request(prompt))
-        self.assertIsNone(gw.direct_vector_action(prompt))
-        self.assertFalse(dialogue_policy.control_intent(prompt))
+        read_only_prompts = [
+            (
+                "Report the current Vector engine state, running status, output status, "
+                "Primary and Prostate ReStim connection status, and available Texture and Variation profiles. "
+                "Use confirmed API data only. Do not execute or propose any changes."
+            ),
+            "Is Vector stopped or running?",
+            "Before we start, is Vector stopped or running?",
+            "Are we in Neutral?",
+            "Is rolling variety on or off?",
+            "Is depth spread enabled?",
+            "Can you tell me if the top focus is Glans Focus?",
+            "Check if Prostate ReStim is connected",
+            "What is the current bottom focus?",
+            "What's the current texture?",
+            "Which variation profile is active?",
+            "Keep everything unchanged",
+            "Leave the current state as is",
+            "Please don't change anything, just check the texture",
+            "Confirm whether Prostate ReStim is connected without making any changes",
+        ]
+        for prompt in read_only_prompts:
+            with self.subTest(prompt=prompt):
+                self.assertTrue(gw.is_read_only_or_prohibited_request(prompt))
+                self.assertIsNone(gw.direct_vector_action(prompt))
+                self.assertFalse(dialogue_policy.control_intent(prompt))
 
         # Genuine explicit commands continue to match cleanly
-        self.assertEqual(
-            gw.direct_vector_action("Please switch to Prostate Focus"),
-            ("vector_set_bottom_focus", {"bottom_focus": "Prostate Focus"}),
-        )
-        self.assertEqual(gw.direct_vector_action("turn Vector off"), ("vector_stop", {}))
+        expected_commands = [
+            ("Please switch to Prostate Focus", ("vector_set_bottom_focus", {"bottom_focus": "Prostate Focus"})),
+            ("Can you switch to Glans Focus?", ("vector_set_top_focus", {"top_focus": "Glans Focus"})),
+            ("turn Vector off", ("vector_stop", {})),
+            ("resume Vector", ("vector_resume", {})),
+            ("go to Neutral", ("vector_neutral", {})),
+            ("enable rolling variety", ("vector_set_rolling_variety", {"enabled": True})),
+            ("switch to depth spread", ("vector_set_primary_spatial", {"primary_spatial": "top_depth_spread"})),
+            ("use Smooth texture", ("vector_set_texture", {"texture": "Smooth"})),
+            ("reduce the stroke a bit", ("vector_adjust_stroke_range", {"action": "narrower"})),
+            ("double the tempo for 30 seconds", ("vector_tempo_window", {"scale": 2.0, "duration_seconds": 30})),
+        ]
+        for command, expected in expected_commands:
+            with self.subTest(command=command):
+                self.assertFalse(gw.is_read_only_or_prohibited_request(command))
+                self.assertEqual(gw.direct_vector_action(command), expected)
 
 
 if __name__ == "__main__":
