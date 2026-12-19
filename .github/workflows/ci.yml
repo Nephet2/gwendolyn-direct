@@ -35,7 +35,7 @@ jobs:
                   if isinstance(m, UndefinedName):
                       print(m); self.bad += 1
           r = R()
-          for p in ['gwendolyn_direct.py','gwendolyn_vector.py','interactive_voice.py','llm_presets.py','patches/vector_fixes.py','patches/vector_variety.py','patches/vector_harmony.py','patches/voice_runtime.py','patches/temperament.py']:
+          for p in ['gwendolyn_direct.py','gwendolyn_vector.py','interactive_voice.py','llm_presets.py','patches/vector_fixes.py','patches/vector_variety.py','patches/vector_harmony.py','patches/voice_runtime.py','patches/temperament.py','patches/scenarios.py','patches/voice_games.py']:
               checkPath(p, r)
           sys.exit(1 if r.bad else 0)
           "

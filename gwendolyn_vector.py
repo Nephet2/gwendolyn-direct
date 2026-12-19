@@ -39,6 +39,8 @@ from voice_style import install as install_voice_style
 install_voice_style(gw, gw.log)
 from temperament import install as install_temperament
 install_temperament(gw, gw.log)
+from scenarios import install as install_scenarios, attach as attach_scenarios
+install_scenarios(gw, gw.log)
 from persona_label import install as install_persona_label
 install_persona_label(gw, gw.log)
 # Turn reliability, strategy, persona, passages and the dynamic conductor.
@@ -81,6 +83,8 @@ from vector_motion import install as install_vector_motion
 install_vector_motion(gw, gw.log)             # DG-Lab Pawprints movement (optional hardware)
 from vector_still_game import install as install_vector_still_game
 install_vector_still_game(gw, gw.log)
+from voice_games import install as install_voice_games, attach as attach_voice_games
+install_voice_games(gw, gw.log)
 from vector_events import install as install_vector_events
 install_vector_events(gw, gw.log)
 from vector_harmony import install as install_vector_harmony
@@ -162,10 +166,12 @@ def session_features_panel(application, save_config):
     from care_advisor import attach as attach_care
     attach_care(application, save_config, parent=tab)
     attach_persona(application, parent=tab)
+    attach_scenarios(application, save_config, parent=tab)
     attach_planning(application)
     attach_dynamic(application, save_config, parent=tab)
     from vector_still_game import attach as attach_still_game
     attach_still_game(application, save_config, parent=tab)
+    attach_voice_games(application, save_config, parent=tab)
 
 
 creative_entry.voice_panel = session_features_panel

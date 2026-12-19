@@ -462,20 +462,34 @@ def conduct(core,gw):
             raw,getattr(core,'profile',None),capability_check=gw.capability_allowed,
             event_yield_seconds=float(core.cfg.get('timeline_event_yield_seconds',18.0)))
         recent_kinds=[str(r.get('action') or '') for r in recent[-4:]]
+        stage=core._narrative_arc_stage()
+        sensory_sig={}
+        scenario_ctx={}
+        try:
+            import temperament as _temp
+            sensory_sig=_temp.sensory_signature_for(core)
+        except Exception:
+            pass
+        try:
+            import scenarios as _scen
+            scenario_ctx=_scen.scenario_conductor_context(core,stage)
+        except Exception:
+            pass
         # Source/timeline numbers are evidence, not instructions or sensations.
         context={'timeline':raw.get('timeline'),'signal':raw.get('signal'),'future':raw.get('future'),'motion':raw.get('motion'),
                  'passage':passage,'motion_mode':raw.get('motion_mode'),
                  'semantic':raw.get('semantic'),'activity_rules_owned_axes':owned_axes,
                  'available_actions':palette,'recent_changes':recent,'recent_action_kinds':recent_kinds,
                  'narrative_arc':getattr(core,'narrative_arc_template',''),
-                 'narrative_stage':core._narrative_arc_stage()}
+                 'narrative_stage':stage,'personality_sensory_signature':sensory_sig,
+                 'active_scenario':scenario_ctx}
         allowed_kinds='|'.join(list(palette.keys())+['wait'])
         prompt=('Choose ONE considered action as JSON: {"action":"'+allowed_kinds+'","args":{},"reason":"short narrative-grounded reason"}. '
                 'ONLY choose an action key present in state.available_actions (or "wait"). '
                 'Never choose an axis listed in state.activity_rules_owned_axes (Vector Activity Auto-Switch owns those). '
                 'Actively vary across dimensions instead of repeating recent_action_kinds: rotate between focus (top_focus, bottom_focus, primary_spatial), '
                 'character (variation, texture), ensemble (symphony_mix, prostate_harmony), feel (l0_shaping, pulse_feel), pacing (tempo, sequence), and accent events (event). '
-                'Match your chosen change to the current narrative_context, narrative_arc, narrative_stage, and script activity so the shift deepens immersion. '
+                'Favor options aligned with state.personality_sensory_signature and state.active_scenario (when present), and match your chosen change to narrative_context, narrative_arc, narrative_stage, and script activity so the shift deepens immersion. '
                 'Args format by action: '
                 'texture:{"texture":label}, variation:{"variation":label}, top_focus:{"top_focus":label}, bottom_focus:{"bottom_focus":label}, '
                 'primary_spatial:{"primary_spatial":id}, symphony_mix:{"symphony_mix":label}, prostate_harmony:{"prostate_harmony":label}, '

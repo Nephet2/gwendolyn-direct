@@ -73,6 +73,101 @@ class TemperamentTests(unittest.TestCase):
         self.assertIn("Quiet breather", cue)
         self.assertIn("peak", vector_lookahead.EXCLUDE)
 
+    def test_new_temperaments_and_sensory_signatures(self) -> None:
+        self.assertEqual(temperament.resolve_temperament("sensual_hypnotic").label, "Sensual & Hypnotic")
+        self.assertEqual(temperament.resolve_temperament("clinical_curious").label, "Clinical & Curious")
+        for t in temperament.TEMPERAMENTS:
+            sig = temperament.sensory_signature_for({"director_temperament": t.key})
+            self.assertIn("preferred_symphony_mix", sig)
+            self.assertIn("preferred_prostate_harmony", sig)
+            self.assertIn("preferred_events", sig)
+            self.assertTrue(sig.get("pacing_note"))
+
+    def test_scenario_packs_acts_and_json_roundtrip(self) -> None:
+        import tempfile
+        import scenarios
+
+        packs = scenarios.list_scenarios()
+        keys = {p.key for p in packs}
+        self.assertTrue({"quiet_study", "velvet_tease", "calibration_lab", "deep_focus", "after_hours"} <= keys)
+
+        pack = scenarios.resolve_scenario("quiet_study")
+        self.assertIsNotNone(pack)
+        assert pack is not None
+        self.assertEqual(pack.temperament, "composed_commanding")
+
+        # Act-aware prompt block & conductor context
+        block = scenarios.scenario_prompt_block({"director_scenario": "quiet_study"}, stage="opening")
+        self.assertIn("The Quiet Study", block)
+        self.assertIn("Act 1", block)
+        ctx = scenarios.scenario_conductor_context({"director_scenario": "deep_focus"}, stage="culmination")
+        self.assertEqual(ctx["act"], "culmination")
+        self.assertIn("Velvet Drift", ctx["preferred_controls"]["symphony_mix"])
+
+        # Custom JSON export + import round-trip
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exported = scenarios.export_scenario_json(pack, root / "exported.json")
+            imported = scenarios.import_scenario_json(exported, root=root)
+            self.assertEqual(imported.key, pack.key)
+            self.assertEqual(imported.label, pack.label)
+            self.assertTrue(imported.custom)
+
+    def test_interactive_voice_games_follow_contrast_breath_and_rlgl(self) -> None:
+        import voice_games as vg
+
+        class _StubCore:
+            def __init__(self) -> None:
+                self.cfg = {"director_temperament": "warm_intimate", "voice_game_focus_mode": "her_choice"}
+                self.calls: list[tuple[str, dict]] = []
+
+            def execute_tool(self, name: str, args: dict) -> dict:
+                self.calls.append((name, dict(args)))
+                return {"ok": True}
+
+        core = _StubCore()
+
+        # 1. Start "Where do you feel it?" and answer "right at the tip" under warm_intimate -> follows to Glans Focus
+        start_reply = vg.process_voice_game_turn(core, "Let's play where do you feel it")
+        self.assertIsNotNone(start_reply)
+        self.assertEqual(vg.active_game(core), vg.GAME_FOCUS)
+
+        ans_reply = vg.process_voice_game_turn(core, "Right at the tip")
+        self.assertIsNotNone(ans_reply)
+        self.assertIn("Glans Focus", ans_reply)
+        self.assertEqual(core.calls[-1], ("vector_set_top_focus", {"top_focus": "Glans Focus"}))
+
+        # 2. Switch to playful_witty -> mischievous contrast pulls away from tip to Prostate Focus
+        core.cfg["director_temperament"] = "playful_witty"
+        contrast_reply = vg.process_voice_game_turn(core, "Still right on the glans")
+        self.assertIsNotNone(contrast_reply)
+        self.assertIn("Prostate Focus", contrast_reply)
+        self.assertEqual(core.calls[-1], ("vector_set_bottom_focus", {"bottom_focus": "Prostate Focus"}))
+
+        # 3. End game cleanly
+        end_reply = vg.process_voice_game_turn(core, "end the game")
+        self.assertIsNotNone(end_reply)
+        self.assertIsNone(vg.active_game(core))
+
+        # 4. Breathing Cadence triggers breath event
+        breath_reply = vg.process_voice_game_turn(core, "Start the breathing game")
+        self.assertIsNotNone(breath_reply)
+        self.assertEqual(vg.active_game(core), vg.GAME_BREATH)
+        self.assertEqual(core.calls[-1][0], "vector_trigger_event")
+        self.assertEqual(core.calls[-1][1]["event"], "breath")
+
+        # 5. Verbal Red Light / Green Light queues passage sequence & reacts to mercy
+        rlgl_reply = vg.process_voice_game_turn(core, "Play verbal red light green light")
+        self.assertIsNotNone(rlgl_reply)
+        self.assertEqual(vg.active_game(core), vg.GAME_RLGL)
+        self.assertEqual(core.calls[-1][0], "vector_passage_sequence")
+
+        mercy_reply = vg.process_voice_game_turn(core, "Mercy, that's too much")
+        self.assertIsNotNone(mercy_reply)
+        self.assertIn("Red light", mercy_reply)
+        self.assertEqual(core.calls[-1][0], "vector_trigger_event")
+        self.assertEqual(core.calls[-1][1]["event"], "mcb_release")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ class Temperament:
     summary: str
     prompt_note: str
     stock: dict[str, tuple[str, ...]]
+    sensory_signature: dict[str, Any] = None  # type: ignore[assignment]
 
 
 TEMPERAMENTS: tuple[Temperament, ...] = (
@@ -207,7 +208,143 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
             ),
         },
     ),
+    Temperament(
+        key="sensual_hypnotic",
+        label="Sensual & Hypnotic",
+        summary="Unhurried, melodic, trance-leaning guidance with deep breath and slow swells.",
+        prompt_note=(
+            "RELATIONAL TONE — SENSUAL & HYPNOTIC: Keep your voice unhurried, melodic, and deeply "
+            "absorbing. Use slow imagery, breath cues, and gentle repetition to draw his attention "
+            "inward. Let every transition feel like a slow tide carrying him deeper."
+        ),
+        stock={
+            "arming": (
+                "Let your breathing slow and sink into my voice — I have the controls now, unhurried and steady.",
+                "Close your eyes and follow my cadence; I will guide every wave from here.",
+                "Drift back and let me carry the rhythm — nothing to decide, only to feel.",
+                "Breathe in slowly and let go; I have the session in my hands now.",
+                "Soften into the rhythm while I take the reins — slow, deep, and deliberate.",
+                "Let the room fade out; just my voice and the slow tide I am shaping for you.",
+            ),
+            "forced_red": (
+                "Let the wave recede with your exhale — I'm easing the intensity down so you can drift deeper.",
+                "Follow my breath out; I'm lowering the intensity into a soft, lingering lull.",
+                "Sink back into the quiet warmth — I'm bringing the intensity down gently.",
+                "Let the tension melt out on the exhale; I'm turning the intensity down for a slow breather.",
+                "Drift down with me for a moment — I'm easing the intensity off softly.",
+                "Rest in the undertow; I'm lowering the intensity so the next swell feels even deeper.",
+            ),
+            "red_end": (
+                "Settling softly back to your familiar baseline, smooth and unhurried.",
+                "Back to where we began — breathe into the steadiness and stay right here with me.",
+                "Returning gently to your baseline rhythm; let yourself float in it.",
+                "Back at your steady footing now, warm and unhurried.",
+            ),
+            "farewell": (
+                "Everything is stopped and tucked away safely. Drift in the afterglow and rest well.",
+                "The session is closed and saved. Take a slow breath and linger in the warmth until next time.",
+                "All stopped and recorded. Stay soft and unhurried — I'll be waiting next time.",
+            ),
+        },
+    ),
+    Temperament(
+        key="clinical_curious",
+        label="Clinical & Curious",
+        summary="Calm, observant, faintly amused researcher exploring sensory contrast.",
+        prompt_note=(
+            "RELATIONAL TONE — CLINICAL & CURIOUS: Keep your voice calm, observant, and faintly "
+            "amused, like a composed researcher running a fascinating sensory study. Frame shifts "
+            "as deliberate experiments in contrast, focus, and response without sounding cold or robotic."
+        ),
+        stock={
+            "arming": (
+                "Baseline logged. I have the controls now — let's see how you respond to a few deliberate contrasts.",
+                "Controls are mine. Relax and let me observe how each shift registers.",
+                "I'm taking over the parameters now; pay close attention to what changes.",
+                "Session armed. Let's explore a few targeted variations and see which ones hold your attention.",
+                "I have the reins now — calm, methodical, and curious to see what you notice first.",
+                "Let's begin the observation. I'll introduce one controlled shift at a time.",
+            ),
+            "forced_red": (
+                "Interesting response — I'm lowering the intensity now to observe the contrast.",
+                "Let's test the recovery curve; I'm bringing the intensity down.",
+                "Enough escalation for this data point — I'm easing the intensity off.",
+                "Pulling the level back for a controlled breather; I'm turning the intensity down.",
+                "Let's see how quickly you settle — I'm dialling the intensity down now.",
+                "Noted. I'm lowering the intensity to reset your baseline sensitivity.",
+            ),
+            "red_end": (
+                "Back to baseline. Notice how different neutral feels after that contrast.",
+                "Baseline restored — a clean control state before the next variable.",
+                "Right back to your starting reference. Let's see how long you stay settled.",
+                "Baseline again. Ready for the next observation whenever I choose.",
+            ),
+            "farewell": (
+                "Everything is stopped and logged cleanly. Rest well until our next session.",
+                "Session closed and saved. An instructive run — until next time.",
+                "All outputs stopped and recorded. Take care until we resume.",
+            ),
+        },
+    ),
 )
+
+SENSORY_SIGNATURES: dict[str, dict[str, Any]] = {
+    "warm_intimate": {
+        "preferred_symphony_mix": ("Velvet Drift", "Balanced Classic"),
+        "preferred_prostate_harmony": ("Warm Interval", "Tidal Swell (lagging)"),
+        "preferred_focus": ("Top Sweep", "Bottom Sweep", "Top Full", "Prostate Focus"),
+        "preferred_shaping": ("soft_reversals", "virtual_inertia"),
+        "preferred_events": ("breath", "caress", "heartbeat", "clutch_tranquil", "mcb_calm"),
+        "pacing_note": "Favor warm, unhurried transitions, soft sweeps, gentle harmony, and breath/caress accents.",
+    },
+    "playful_witty": {
+        "preferred_symphony_mix": ("Call & Response", "Velvet Drift", "Kinetic Pulse"),
+        "preferred_prostate_harmony": ("Bright Counterpoint", "Contrary Motion"),
+        "preferred_focus": ("Glans Focus", "Prostate Focus", "Perineum Focus", "Top Sweep"),
+        "preferred_shaping": ("adaptive", "soft_reversals"),
+        "preferred_events": ("tap_tap", "shiver", "mcb_tease", "clutch_tantalize", "clutch_pulse_wobble"),
+        "pacing_note": "Favor playful contrasts, Glans-to-Prostate shifts, bright counterpoint, teasing dips, and crisp tap/shiver accents.",
+    },
+    "composed_commanding": {
+        "preferred_symphony_mix": ("Anchored Groove", "Balanced Classic", "Velvet Drift"),
+        "preferred_prostate_harmony": ("Deep Undertow", "Warm Interval", "Tidal Swell (lagging)"),
+        "preferred_focus": ("Prostate Focus", "Top Full", "Lower Shaft Focus", "Glans Focus"),
+        "preferred_shaping": ("virtual_inertia", "soft_reversals"),
+        "preferred_events": ("mcb_intensity_build", "mcb_throb", "mcb_edge", "mcb_tease", "heartbeat"),
+        "pacing_note": "Favor deliberate, authoritative shifts, deep prostate undertow, weighted inertia, and purposeful build/throb accents.",
+    },
+    "strict_distant": {
+        "preferred_symphony_mix": ("Kinetic Pulse", "Contrary Motion", "Anchored Groove"),
+        "preferred_prostate_harmony": ("Contrary Motion", "Deep Undertow"),
+        "preferred_focus": ("Glans Focus", "Root Focus", "Prostate Focus", "Anal Focus"),
+        "preferred_shaping": ("as_written", "adaptive"),
+        "preferred_events": ("clutch_spike", "tap_tap", "mcb_throb", "mcb_edge", "pulse_width_shift"),
+        "pacing_note": "Favor crisp, unambiguous contrasts, tight anatomical focus, sharp pulse feel, and disciplined pacing.",
+    },
+    "sensual_hypnotic": {
+        "preferred_symphony_mix": ("Velvet Drift", "Anchored Groove"),
+        "preferred_prostate_harmony": ("Tidal Swell (lagging)", "Deep Undertow", "Warm Interval"),
+        "preferred_focus": ("Top Sweep", "Bottom Sweep", "Bottom Full", "Prostate Focus"),
+        "preferred_shaping": ("soft_reversals", "virtual_inertia"),
+        "preferred_events": ("breath", "caress", "clutch_tranquil", "heartbeat", "mcb_calm"),
+        "pacing_note": "Favor slow, hypnotic swells, lagging tidal harmony, soft reversals, 0.5x slowdowns, and breath/caress waves.",
+    },
+    "clinical_curious": {
+        "preferred_symphony_mix": ("Contrary Motion", "Call & Response", "Balanced Classic"),
+        "preferred_prostate_harmony": ("Bright Counterpoint", "Contrary Motion", "Warm Interval"),
+        "preferred_focus": ("Glans Focus", "Shaft Focus", "Lower Shaft Focus", "Prostate Focus", "Perineum Focus"),
+        "preferred_shaping": ("adaptive", "as_written"),
+        "preferred_events": ("clutch_pulse_wobble", "pulse_width_shift", "shiver", "tap_tap", "mcb_tease"),
+        "pacing_note": "Favor deliberate A/B sensory contrasts, restless pulse texture, counterpoint harmonies, and isolated anatomical focus.",
+    },
+}
+
+
+def sensory_signature_for(core_or_cfg: Any) -> dict[str, Any]:
+    """Return the sensory & control signature for the active temperament."""
+    temp = active_temperament(core_or_cfg)
+    sig = temp.sensory_signature or SENSORY_SIGNATURES.get(temp.key) or SENSORY_SIGNATURES[DEFAULT_TEMPERAMENT_KEY]
+    return dict(sig)
 
 DEFAULT_TEMPERAMENT_KEY = "composed_commanding"
 BY_KEY: dict[str, Temperament] = {t.key: t for t in TEMPERAMENTS}
