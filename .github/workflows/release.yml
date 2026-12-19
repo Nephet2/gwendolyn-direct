@@ -1,0 +1,23 @@
+name: Publish Release
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          NOTES_FILE="RELEASE_NOTES_${TAG}.md"
+          if [ -f "$NOTES_FILE" ]; then
+            gh release create "$TAG" --title "Gwendolyn Direct ${TAG}" --notes-file "$NOTES_FILE" --prerelease
+          else
+            gh release create "$TAG" --title "Gwendolyn Direct ${TAG}" --generate-notes --prerelease
+          fi

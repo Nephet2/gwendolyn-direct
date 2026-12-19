@@ -32,7 +32,8 @@ EXCLUDE = {
     'building': frozenset({'mcb_release', 'mcb_calm', 'clutch_tranquil'}),
     'calm': frozenset({'clutch_spike', 'mcb_edge', 'cum', 'mcb_orgasm_countdown', 'mcb_throb'}),
 }
-TIMELINE_EVENT_YIELD_SECONDS = 45.0
+TIMELINE_EVENT_YIELD_SECONDS = 18.0
+TIMELINE_EVENT_CLEARANCE_SECONDS = 4.0
 PREFER_WEIGHT = 4.0
 REST_DECLINE_FRESH = 20.0          # seconds a resting refusal colours her confirmation
 EFFECT_PATHS = ('/v1/event/trigger', '/v1/effect')
@@ -118,7 +119,9 @@ def install(gw, log=print):
                     tl_ev = state.get('timeline_events') or {}
                     if isinstance(tl_ev, dict) and tl_ev.get('enabled') and tl_ev.get('loaded'):
                         nxt = tl_ev.get('next_event_in_seconds')
-                        if tl_ev.get('active') or (isinstance(nxt, (int, float)) and nxt <= TIMELINE_EVENT_YIELD_SECONDS):
+                        yield_s = float((getattr(core, 'cfg', None) or {}).get(
+                            'timeline_event_yield_seconds', TIMELINE_EVENT_YIELD_SECONDS))
+                        if tl_ev.get('active') or (isinstance(nxt, (int, float)) and nxt <= yield_s):
                             events = {**events, 'active': ['(timeline event scheduled)']}
                             log(f'{TAG} autonomous effect yields to scheduled timeline event (next in {nxt}s)')
         return state, events
@@ -146,6 +149,13 @@ def install(gw, log=print):
         available = getattr(core, '_vector_effects_available', None)
         recent = set(VE._st(core, 0.0)['recent'])
         left = remaining(state)
+        tl_ev = (state.get('timeline_events') or {}) if isinstance(state, dict) else {}
+        next_tl_ev = (
+            float(tl_ev['next_event_in_seconds'])
+            if (isinstance(tl_ev, dict) and tl_ev.get('enabled') and tl_ev.get('loaded')
+                and isinstance(tl_ev.get('next_event_in_seconds'), (int, float)))
+            else None
+        )
         excluded = EXCLUDE.get(kind, frozenset())
         choices = []
         for event in VE.EVENTS:
@@ -155,6 +165,8 @@ def install(gw, log=print):
                 continue
             shortest = spans.get(event, (VE.MIN_SECONDS,))[0]
             if left is not None and shortest + 5.0 > left:
+                continue
+            if next_tl_ev is not None and shortest + TIMELINE_EVENT_CLEARANCE_SECONDS > next_tl_ev:
                 continue
             choices.append(event)
         if not choices:
@@ -173,6 +185,9 @@ def install(gw, log=print):
             core._vector_effects_available = available
         if left is not None:
             seconds = min(seconds, max(spans.get(event, (VE.MIN_SECONDS,))[0], left - 5.0))
+        if next_tl_ev is not None:
+            seconds = min(seconds, max(spans.get(event, (VE.MIN_SECONDS,))[0],
+                                       next_tl_ev - TIMELINE_EVENT_CLEARANCE_SECONDS))
         log(f'{TAG} picked {event} for a {kind} stretch')
         return event, seconds
     VE.pick = pick_by_moment

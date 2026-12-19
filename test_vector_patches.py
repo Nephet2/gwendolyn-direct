@@ -88,6 +88,13 @@ class VectorPatchesRegressionTests(unittest.TestCase):
         ctx = core.director_control_context(compact)
         self.assertEqual(ctx["meaningful_alternatives"]["texture"], [])
         self.assertEqual(ctx["meaningful_alternatives"]["variation"], ["Subtle"])
+        self.assertIn("texture", ctx["unavailable_categories"])
+        self.assertIn("Symphony Mix", ctx["instruction"])
+
+        core.last_live_state = compact
+        variety_prompt = vector_variety.note(core)
+        self.assertIn("no texture profiles are captured yet", variety_prompt.lower())
+        self.assertIn("symphony mix", variety_prompt.lower())
 
         huge = {"director_controls": ctx, "restim": compact["restim"], "timeline": {"blob": "x" * 9000}}
         out = core._bounded_live_json(huge, limit=8000)
@@ -144,6 +151,103 @@ class VectorPatchesRegressionTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(gw.is_read_only_or_prohibited_request(command))
                 self.assertEqual(gw.direct_vector_action(command), expected)
+
+    def test_dynamic_conductor_full_palette_and_axis_aware_copilot(self) -> None:
+        import dynamic_conductor as dc
+        import vector_lookahead as vl
+
+        base_state = {
+            "restim": {"primary_connected": True, "prostate_connected": True},
+            "semantic": {
+                "texture": "Normal",
+                "variation": "Normal",
+                "top_focus": "Top Full",
+                "bottom_focus": "Bottom Full",
+                "primary_spatial": {"id": "top_moving_focus"},
+                "symphony_mix": "Balanced Classic",
+                "prostate_harmony": "Unison (same as Primary)",
+                "l0_shaping": {"mode": "as_written", "strength": 0},
+            },
+            "timeline": {
+                "synced": True,
+                "now": {"activity": "active", "energy_band": "moderate"},
+                "next_10_seconds": {"activity": "active", "energy_band": "moderate"},
+            },
+            "timeline_events": {"enabled": True, "loaded": True, "active": False, "next_event_in_seconds": 30.0},
+            "custom_events": {
+                "enabled": True,
+                "active": [],
+                "available": ["breath", "caress", "mcb_throb", "mcb_denial", "ruin"],
+            },
+            "capabilities": {
+                "commands": {
+                    "passage": {"ceiling_sequences": True},
+                    "motion_mode": {"enabled": True},
+                    "pulse_texture": {"enabled": True},
+                    "semantic": {
+                        "texture": {"available": ["Smooth", "Normal", "Rough"]},
+                        "variation": {"available": ["Still", "Normal", "Lively"]},
+                        "top_focus": {"available": ["Glans Focus", "Shaft Focus", "Top Full"]},
+                        "bottom_focus": {"available": ["Prostate Focus", "Perineum Focus", "Bottom Full"]},
+                        "primary_spatial": ["top_moving_focus", "top_depth_spread"],
+                        "symphony_mix": {"available": ["Balanced Classic", "Velvet Drift", "Kinetic Pulse"]},
+                        "prostate_harmony": {"available": ["Unison (same as Primary)", "Deep Undertow", "Tidal Swell (lagging)"]},
+                        "l0_shaping": {"enabled": True},
+                    },
+                }
+            },
+        }
+
+        # Without Activity Rules enabled, the full variety palette is available
+        full_palette = dc.available_conductor_actions(base_state)
+        for key in (
+            "texture", "variation", "top_focus", "bottom_focus", "primary_spatial",
+            "symphony_mix", "prostate_harmony", "l0_shaping", "pulse_feel",
+            "tempo", "event", "sequence", "mode",
+        ):
+            self.assertIn(key, full_palette)
+        # Current values are excluded (no-op prevention), and unsafe autonomous events are excluded
+        self.assertNotIn("Top Full", full_palette["top_focus"])
+        self.assertIn("Glans Focus", full_palette["top_focus"])
+        self.assertNotIn("mcb_denial", full_palette["event"]["events"])
+        self.assertNotIn("ruin", full_palette["event"]["events"])
+        self.assertIn("caress", full_palette["event"]["events"])
+
+        # With Activity Rules enabled owning primary_spatial, secondary_spatial (bottom_focus), texture, symphony_mix:
+        # Vector keeps those axes while Gwendolyn retains all other dimensions.
+        copilot_state = dict(
+            base_state,
+            activity_rules={
+                "enabled": True,
+                "active_rule": "Full Stroke (PIV)",
+                "rules": [
+                    {
+                        "name": "Full Stroke (PIV)",
+                        "enabled": True,
+                        "primary_spatial": "Depth spread",
+                        "secondary_spatial": "Bottom Full",
+                        "texture": "Smooth",
+                        "symphony_mix": "Balanced Classic",
+                    }
+                ],
+            },
+        )
+        owned = dc.activity_rule_owned_axes(copilot_state)
+        self.assertEqual(owned, {"primary_spatial", "bottom_focus", "texture", "symphony_mix"})
+        copilot_palette = dc.available_conductor_actions(copilot_state)
+        for ax in owned:
+            self.assertNotIn(ax, copilot_palette)
+        for free_ax in ("top_focus", "variation", "prostate_harmony", "l0_shaping", "pulse_feel", "tempo", "event"):
+            self.assertIn(free_ax, copilot_palette)
+
+        # When a timeline event is within the 18s yield window, autonomous events yield cleanly
+        self.assertEqual(vl.TIMELINE_EVENT_YIELD_SECONDS, 18.0)
+        busy_state = dict(
+            base_state,
+            timeline_events={"enabled": True, "loaded": True, "active": False, "next_event_in_seconds": 12.0},
+        )
+        busy_palette = dc.available_conductor_actions(busy_state)
+        self.assertNotIn("event", busy_palette)
 
 
 if __name__ == "__main__":

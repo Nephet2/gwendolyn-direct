@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.51.2-alpha1"
+APP_VERSION = "0.51.3-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -3429,6 +3429,12 @@ This personality governs selection, pacing and interpretation—not Vector truth
             active = str(current.get(key) or "").strip().lower()
             available[key] = [value for value in values if value.lower() != active]
         engine = str(state.get("engine_state") or "unknown")
+        empty_cats = [k for k in ("texture", "variation", "symphony_mix") if k in choices and not choices[k]]
+        instruction = "Never propose an active value or an empty category; choose only from non-empty meaningful_alternatives."
+        if "texture" in empty_cats:
+            instruction += " No Texture profiles are captured yet — use Symphony Mix, Focus, or other non-empty controls instead."
+        if "variation" in empty_cats:
+            instruction += " No Variation profiles are captured yet — do not suggest Variation changes."
         return {
             "hardware": hardware,
             "engine_state": engine,
@@ -3437,7 +3443,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "modifier": state.get("modifier"),
             "active": current,
             "meaningful_alternatives": available,
-            "instruction": "Never propose an active value; choose only from meaningful_alternatives.",
+            "unavailable_categories": empty_cats,
+            "instruction": instruction,
         }
 
     def control_snapshot(self) -> Dict[str, Any]:

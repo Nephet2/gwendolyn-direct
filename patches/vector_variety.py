@@ -49,6 +49,10 @@ RECENT = 6
 NOTE = ("VARIETY: keep the texture and spatial focus moving so the session never feels repetitive. "
         "Current settings: {current}. Recently used: {recent}. If you propose or make a change now, prefer a "
         "texture or spatial focus change to a value that is neither current nor recently used.")
+NOTE_NO_TEXTURE = ("VARIETY: no texture profiles are captured yet, so keep Symphony Mix, Prostate Harmony, and "
+                   "spatial focus moving instead. Current settings: {current}. Recently used: {recent}. "
+                   "Do not propose a texture change; choose a Symphony Mix, Prostate Harmony, or spatial focus "
+                   "value that is neither current nor recently used.")
 
 
 def _cfg(core, key, default):
@@ -74,7 +78,9 @@ def current_settings(core):
 def note(core):
     current = '; '.join(f'{k} {v}' for k, v in current_settings(core).items()) or 'unknown'
     recent = ', '.join(getattr(core, '_variety_recent', [])[-RECENT:]) or 'none yet'
-    return NOTE.format(current=current, recent=recent)
+    listed_tex = _advertised(core, 'texture')
+    template = NOTE_NO_TEXTURE if listed_tex == [] else NOTE
+    return template.format(current=current, recent=recent)
 
 
 OPTIONS = {  # the app's tool enums (gwendolyn_direct TOOLS), used when its schema can't be read
