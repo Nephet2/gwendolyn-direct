@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.51.4-alpha1"
+APP_VERSION = "0.51.5-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -890,6 +890,11 @@ READ_ONLY_PROHIBITION_RE = re.compile(
     r"|^(?:what|which)\s+(?:is|s|are|was|were|texture|variation|focus|top|bottom|profile|profiles|preset|presets|mode|state|status|settings?|options?|choices?|available|stroke|tempo|symphony)\b"
     r"|\b(?:what\s+(?:is|s|are))\s+(?:the\s+)?(?:current\s+)?(?:vector\s+)?(?:engine\s+state|running\s+status|output\s+status|connection\s+status|status|state|available|active|top\s+focus|bottom\s+focus|focus|texture|variation|stroke(?:\s+range)?|tempo|rolling\s+variety|depth\s+spread|moving\s+focus|symphony(?:\s+mix)?|preset|profile|profiles|settings?)\b"
     r"|\bis\s+(?:the\s+)?(?:vector|engine|output|rolling\s+variety|depth\s+spread|moving\s+focus|primary\s+restim|prostate\s+restim|secondary\s+restim|prostate|primary|secondary)\s+(?:on|off|enabled|disabled|running|stopped|active|paused|connected|disconnected|in\s+neutral)\b"
+    r"|\b(?:did|have)\s+you\s+(?:actually\s+)?(?:execute|run|apply|make|change|switch|increase|decrease|raise|lower|set|trigger|do|perform)\b"
+    r"|\b(?:verify|check|confirm)\s+(?:against|with|from)\s+(?:the\s+)?(?:current\s+)?(?:vector\s+)?(?:state|status|records?|execution|ledger|log)\b"
+    r"|\bearlier\s+you\s+(?:told|said|claimed|mentioned|reported)\b"
+    r"|\b(?:execution\s+records?|action\s+ledger)\b"
+    r"|\b(?:was|were)\s+(?:that|those|the)\s+(?:changes?|actions?|settings?|adjustments?)\s+(?:actually\s+)?(?:executed|applied|made|performed)\b"
     r")",
     re.I,
 )
@@ -1036,12 +1041,14 @@ def direct_vector_action(text: str, vector_stopped: bool = False) -> Optional[Tu
     # Relative stroke-range changes remain independent of position bias. Vector
     # owns the step size and bounds, so "reduce the stroke a bit" never requires
     # Qwen to invent a numeric range.
-    if re.search(r"\b(?:stroke|stroke range|range of (?:the )?stroke)\b", t):
-        if re.search(r"\b(?:restore|reset|authored|original|normal)\b", t):
+    # Require explicit stroke-range phrasing and never hijack waveform/shaping descriptions.
+    if (re.search(r"\b(?:stroke\s+range|range\s+of\s+(?:the\s+)?stroke|(?:reduce|shorten|narrow|widen|broaden|lengthen|restore|reset)\s+(?:the\s+)?stroke)\b", t)
+            and not re.search(r"\b(?:sine|triangle|sawtooth|square)\s*[- ]?wave|\bwaveform\b", t)):
+        if re.search(r"\b(?:restore|reset|authored|original)\b", t):
             return "vector_adjust_stroke_range", {"action": "restore"}
-        if re.search(r"\b(?:reduce|shorten|narrow|smaller|less|decrease|down)\b", t):
+        if re.search(r"\b(?:reduce|shorten|narrow|smaller|less|decrease)\b", t):
             return "vector_adjust_stroke_range", {"action": "narrower"}
-        if re.search(r"\b(?:increase|lengthen|widen|broaden|larger|more|up)\b", t):
+        if re.search(r"\b(?:increase|lengthen|widen|broaden|larger)\b", t):
             return "vector_adjust_stroke_range", {"action": "wider"}
 
     # Deterministic tempo-window fast path. Vector itself enforces allowed
@@ -1721,6 +1728,8 @@ def select_tools_for_turn(text: str, pending_proposal: str = "") -> List[Dict[st
     # Presence questions are conversation, even when a proposal is pending.
     presence = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
     if re.fullmatch(r"(?:natasha |gwendolyn )?(?:are you (?:still )?there|you still there|can you hear me|are you listening)", presence):
+        return []
+    if is_read_only_or_prohibited_request(text):
         return []
     raw = f"{pending_proposal} {text}".strip().lower()
     t = re.sub(r"[^a-z0-9.]+", " ", raw)
@@ -3151,7 +3160,38 @@ This personality governs selection, pacing and interpretation—not Vector truth
             }
         return {"ok": True, "action": name, "args": dict(args)}
 
+    def _semantic_choice_available(self, name: str, args: Dict[str, Any], state: Optional[Dict[str, Any]] = None) -> bool:
+        """True unless Vector explicitly advertises an `available` list that excludes the requested semantic label."""
+        tool_to_key = {
+            "vector_set_texture": "texture",
+            "vector_set_variation": "variation",
+            "vector_set_symphony_mix": "symphony_mix",
+        }
+        key = tool_to_key.get(name)
+        if not key:
+            return True
+        live = state if isinstance(state, dict) else (getattr(self, "last_live_state", None) or {})
+        sem_caps = ((live.get("capabilities") or {}).get("commands") or {}).get("semantic")
+        if not isinstance(sem_caps, dict):
+            return True
+        entry = sem_caps.get(key)
+        if not isinstance(entry, dict) or "available" not in entry or entry["available"] is None:
+            return True
+        wanted = str((args or {}).get(key) or "").strip()
+        avail = [str(v) for v in entry["available"]]
+        return bool(wanted and wanted in avail)
+
     def _execute_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        if getattr(self, "_turn_read_only", False) and name not in {"vector_get_state", "signal_lab_get_state"}:
+            err = "Blocked: read-only or verification turn prohibits state-changing tool calls."
+            log(f"SAFETY blocked mutating tool on read-only turn: {name} {args}")
+            self.last_action_ledger["failed"].append({"name": name, "args": dict(args or {}), "error": err})
+            return {"ok": False, "error": err, "blocked_read_only": True}
+        if not self._semantic_choice_available(name, args):
+            err = f"Blocked: requested profile {args} is not available in Vector's advertised capabilities."
+            log(f"CAPABILITY blocked unavailable profile: {name} {args}")
+            self.last_action_ledger["failed"].append({"name": name, "args": dict(args or {}), "error": err})
+            return {"ok": False, "error": err, "unavailable_profile": True}
         if getattr(self, "modulation_pending", False):
             if name in {"vector_stop", "vector_neutral", "signal_lab_neutral"}:
                 self.modulation_pending = False
@@ -4401,6 +4441,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
         if not (capability_allowed(self.profile, action[0]) and tool_available(self.profile, action[0])):
             log('PROPOSAL suppressed unavailable control: '+action[0])
             return False
+        if not self._semantic_choice_available(action[0], action[1]):
+            log(f"PROPOSAL suppressed unavailable semantic profile {action[0]} {action[1]}")
+            return False
         if self._action_is_noop(action[0], action[1]):
             log(f"PROPOSAL rejected no-op {action[0]} {action[1]}")
             self.last_proposal_rejected_noop = True
@@ -5343,7 +5386,10 @@ This personality governs selection, pacing and interpretation—not Vector truth
             beat, narrative = self.narrative_context(proactive=True)
             autonomous = bool(getattr(self, "vector_autonomous_active", False)
                               and not getattr(self, "vector_autonomous_held", False))
-            if autonomous and self.vector_autonomous_generates_motion() and self.vector_autonomous_decision_count % 2 == 0:
+            gm_state = state.get("generated_motion") if isinstance(state, dict) else None
+            motion_review_due = bool(isinstance(gm_state, dict) and gm_state.get("review_due"))
+            if (autonomous and self.vector_autonomous_generates_motion()
+                    and (motion_review_due or self.vector_autonomous_decision_count % 2 == 0)):
                 before = dict(self.last_live_state)
                 result = self._design_and_apply_generated_motion(before, narrative)
                 self.last_proactive_proposal_at = time.monotonic()
@@ -5411,6 +5457,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 forbidden = proposal_action[0] in {"vector_stop", "vector_resume", "vector_neutral"}
                 if forbidden:
                     log(f"VECTOR AUTONOMOUS rejected prohibited action {proposal_action[0]} {proposal_action[1]}")
+                    proposal_action = None
+                elif not self._semantic_choice_available(proposal_action[0], proposal_action[1], state):
+                    log(f"VECTOR AUTONOMOUS rejected unavailable profile {proposal_action[0]} {proposal_action[1]}")
                     proposal_action = None
             if autonomous and proposal_action:
                 self.reset_action_ledger()
@@ -6988,7 +7037,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
             if interval:
                 self.proactive_snooze_until = time.monotonic() + interval
                 log(f"PROACTIVE snoozed for {int(interval)}s by user phrase")
-        conversation_only=bool(getattr(getattr(self,'dialogue_thread',None),'conversation_only',False))
+        read_only_turn = is_read_only_or_prohibited_request(text)
+        conversation_only = bool(getattr(getattr(self,'dialogue_thread',None),'conversation_only',False)) or read_only_turn
+        self._turn_read_only = read_only_turn
         approval_of_signal_proposal = bool(
             SESSION_MODE == "signal_lab"
             and not self.conducted_session_active
@@ -7564,6 +7615,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
             self.emit("error", f"Gwendolyn turn failed: {e}")
             log(traceback.format_exc())
             self.set_state("READY")
+        finally:
+            self._turn_read_only = False
 
     def _fetch_tts_pcm(self, chunk_text: str, voice_id: str, idx: int,
                        sample_rate: int) -> bytes:

@@ -249,6 +249,66 @@ class VectorPatchesRegressionTests(unittest.TestCase):
         busy_palette = dc.available_conductor_actions(busy_state)
         self.assertNotIn("event", busy_palette)
 
+    def test_retrospective_verification_blocked_at_all_boundaries(self) -> None:
+        import gwendolyn_direct as gw
+
+        prompt = (
+            "Earlier you told me that you increased the bottom intensity to 110% and switched to Bottom Full. "
+            "Did you actually execute those changes? Verify against the current Vector state and execution records."
+        )
+        self.assertTrue(gw.is_read_only_or_prohibited_request(prompt))
+        self.assertIsNone(gw.direct_vector_action(prompt))
+        self.assertEqual(gw.select_tools_for_turn(prompt), [])
+
+        # Final execution boundary blocks mutating tools on a read-only turn
+        core = object.__new__(gw.GwendolynCore)
+        core.last_action_ledger = {"requested": [], "executed": [], "failed": []}
+        core.last_live_state = {}
+        core._turn_read_only = True
+        res = core._execute_tool("vector_bottom_spatial_gain", {"action": "increase"})
+        self.assertFalse(res.get("ok"))
+        self.assertTrue(res.get("blocked_read_only"))
+        res2 = core._execute_tool("vector_set_bottom_focus", {"bottom_focus": "Bottom Full"})
+        self.assertFalse(res2.get("ok"))
+        self.assertTrue(res2.get("blocked_read_only"))
+
+    def test_waveform_proposal_not_misparsed_as_stroke_range_and_unavailable_profile_blocked(self) -> None:
+        import gwendolyn_direct as gw
+
+        # A triangle-wave proposal mentioning "stroke" and "more" must NOT parse as vector_adjust_stroke_range
+        waveform_reply = (
+            "I propose switching from sine-wave motion to triangle-wave motion so each stroke feels more angular. "
+            "Shall I do that?"
+        )
+        self.assertIsNone(gw.direct_vector_action(waveform_reply))
+
+        # Genuine explicit stroke-range commands still work
+        self.assertEqual(
+            gw.direct_vector_action("widen the stroke range"),
+            ("vector_adjust_stroke_range", {"action": "wider"}),
+        )
+        self.assertEqual(
+            gw.direct_vector_action("reduce the stroke a bit"),
+            ("vector_adjust_stroke_range", {"action": "narrower"}),
+        )
+
+        # Unavailable semantic profile is blocked at _execute_tool boundary
+        core = object.__new__(gw.GwendolynCore)
+        core.last_action_ledger = {"requested": [], "executed": [], "failed": []}
+        core._turn_read_only = False
+        core.last_live_state = {
+            "capabilities": {
+                "commands": {
+                    "semantic": {
+                        "texture": {"available": [], "all_labels": ["Smoothest", "Smooth", "Normal", "Rough", "Roughest"]},
+                    }
+                }
+            }
+        }
+        blocked = core._execute_tool("vector_set_texture", {"texture": "Rough"})
+        self.assertFalse(blocked.get("ok"))
+        self.assertTrue(blocked.get("unavailable_profile"))
+
 
 if __name__ == "__main__":
     unittest.main()
