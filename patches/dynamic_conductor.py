@@ -37,6 +37,7 @@ AUTONOMOUS_EVENT_EXCLUDED=frozenset({'mcb_denial','ruin','corrupt_4p'})
 TEMPO_SCALES=(0.5,1.0,2.0)
 TEMPO_DURATIONS=(10,15,30,60,90,120)
 SHAPING_MODES=('as_written','soft_reversals','virtual_inertia','adaptive')
+SHAPING_STRENGTH_MAP={25:'gentle',50:'medium',85:'strong'}
 PULSE_RESTLESS=('off','low','medium','high')
 
 
@@ -104,10 +105,10 @@ def available_conductor_actions(state,profile=None,*,capability_check=None,event
     l0_cap=(caps.get('semantic') or {}).get('l0_shaping')
     if isinstance(l0_cap,dict) and l0_cap.get('enabled',True) and _ok(CONDUCTOR_ACTIONS['l0_shaping']):
         cur_shaping=sem.get('l0_shaping') or {}
-        cur_mode=cur_shaping.get('mode') if isinstance(cur_shaping,dict) else None
+        cur_mode=cur_shaping.get('key') or cur_shaping.get('mode') if isinstance(cur_shaping,dict) else None
         modes=[m for m in SHAPING_MODES if m!=cur_mode]
         if modes:
-            palette['l0_shaping']={'modes':modes,'strengths':[25,50,85]}
+            palette['l0_shaping']={'modes':modes,'strengths':['gentle','medium','strong']}
 
     # 3. Pulse feel (restless & duty_cycle)
     pt_cap=caps.get('pulse_texture')
@@ -285,7 +286,21 @@ def install(gw):
                 except Exception:pass
     cls.handle_text=handle
     original_compact=cls.compact_state
-    cls.compact_state=lambda self,s:dict(original_compact(self,s),motion_mode=s.get('motion_mode'),motion_source=s.get('motion_source'))
+    def _compact_state(self,s):
+        out=dict(original_compact(self,s),motion_mode=s.get('motion_mode'),motion_source=s.get('motion_source'))
+        try:
+            from gwendolyn_vacuglide import uses_vacuglide
+            if not uses_vacuglide(getattr(self,'profile',None) or {}):
+                out.pop('vacuglide',None)
+                caps=out.get('capabilities')
+                if isinstance(caps,dict) and isinstance(caps.get('commands'),dict) and 'vacuglide' in caps['commands']:
+                    cmds=dict(caps['commands'])
+                    cmds.pop('vacuglide',None)
+                    out['capabilities']=dict(caps,commands=cmds)
+        except Exception:
+            pass
+        return out
+    cls.compact_state=_compact_state
     original_action=cls._execute_tool
     def action(self,name,args):
         family=getattr(getattr(self,'dynamic_thread',None),'family',None)
@@ -327,6 +342,8 @@ def install(gw):
     cls._execute_tool=action
     original_verify=cls._verified_control
     def verify(self,name,args,result):
+        if name in ('vector_set_pulse_feel','vector_set_l0_shaping'):
+            return bool(isinstance(result,dict) and result.get('ok') and not result.get('error'))
         if name not in (SEQUENCE,MODE):return original_verify(self,name,args,result)
         if not result.get('ok') or result.get('error'):return False
         if name==MODE:return (result.get('state') or {}).get('motion_mode',{}).get('requested')==args.get('mode')
@@ -388,7 +405,7 @@ def install(gw):
             owned=activity_rule_owned_axes(state)
             if owned and all(ax in owned for ax in SEMANTIC_AXES):
                 return max(base,float(self.cfg.get('activity_rules_backoff_seconds',240.0)))
-            return max(base,float(self.cfg.get('activity_rules_copilot_seconds',75.0)))
+            return max(base,float(self.cfg.get('activity_rules_copilot_seconds',150.0)))
         return base
     cls.vector_autonomous_interval_seconds=_effective_interval
     original_generates=cls.vector_autonomous_generates_motion
@@ -422,6 +439,10 @@ def conduct(core,gw):
     now=time.monotonic()
     try:
         if core.current_state!='READY' or core.recording or core.vector_autonomous_held:return
+        overlay_gap=float(core.cfg.get('dynamic_conductor_overlay_gap_seconds',45.0))
+        last_overlay=float(getattr(core,'last_conducted_decision_at',0.0) or 0.0)
+        if last_overlay and (now-last_overlay)<overlay_gap:
+            core.dynamic_conductor_status='Giving the recent intensity move room to land';return
         if core._run_due_brief_control():return
         raw=core.vector_get('/v1/state',timeout=1.2)
         core.last_live_state=core.compact_state(raw)
@@ -458,7 +479,7 @@ def conduct(core,gw):
                 'Args format by action: '
                 'texture:{"texture":label}, variation:{"variation":label}, top_focus:{"top_focus":label}, bottom_focus:{"bottom_focus":label}, '
                 'primary_spatial:{"primary_spatial":id}, symphony_mix:{"symphony_mix":label}, prostate_harmony:{"prostate_harmony":label}, '
-                'l0_shaping:{"mode":mode,"strength":25|50|85}, pulse_feel:{"restless":"off|low|medium|high","duty_cycle":true|false}, '
+                'l0_shaping:{"l0_shaping":mode,"strength":"gentle|medium|strong"}, pulse_feel:{"restless":"off|low|medium|high","duty_cycle":true|false}, '
                 'tempo:{"scale":0.5|1.0|2.0,"duration_seconds":10|15|30|60}, event:{"event":id,"duration_seconds":12-60}, '
                 'mode:{"mode":"'+' | '.join(MODES)+'"} (three-phase alpha/beta only), '
                 'sequence:{"steps":[{"preset":"build_release|tease_return","out_seconds":10-90,"hold_seconds":0-30,"return_seconds":10-90}],"clock":"media|elapsed","label":"short label"}. '
@@ -502,11 +523,21 @@ def conduct(core,gw):
             dur=min(TEMPO_DURATIONS,key=lambda d:abs(d-dur))
             args={'scale':scale,'duration_seconds':dur}
         elif kind=='l0_shaping':
-            mode_val=str(args.get('mode') or '').strip()
+            mode_val=str(args.get('l0_shaping') or args.get('mode') or '').strip()
             if mode_val not in SHAPING_MODES:raise ValueError('Invalid stroke shaping mode')
-            cleaned={'mode':mode_val}
-            if 'strength' in args and args['strength'] is not None:
-                cleaned['strength']=int(min(100,max(0,round(float(args['strength'])))))
+            cleaned={'l0_shaping':mode_val}
+            raw_str=args.get('strength')
+            if raw_str is not None:
+                s_key=str(raw_str).strip().lower()
+                if s_key in ('gentle','medium','strong'):
+                    cleaned['strength']=s_key
+                else:
+                    try:
+                        pct=int(round(float(raw_str)))
+                        nearest=min(SHAPING_STRENGTH_MAP,key=lambda k:abs(k-pct))
+                        cleaned['strength']=SHAPING_STRENGTH_MAP[nearest]
+                    except (TypeError,ValueError):
+                        pass
             args=cleaned
         elif kind=='pulse_feel':
             cleaned={}
@@ -529,6 +560,7 @@ def conduct(core,gw):
         if result.get('noop'):return
         if not result.get('ok') or not core._verified_control(tool_name,args,result):return
         core.dynamic_recent_changes=(recent+[{'action':kind,'args':args,'reason':reason}])[-6:]
+        core._variety_last_change_at=time.monotonic()
         core.vector_autonomous_decision_count+=1
         spoken=core._autonomous_change_narration(tool_name,args,reason,narrative)
         if core._autonomous_interrupted():return
@@ -547,7 +579,25 @@ def conduct(core,gw):
 
 
 def attach(app,save_config,parent=None):
+    import tkinter as tk
     from tkinter import ttk
+    # Guard closed TCombobox dropdowns against accidental mouse-wheel changes (e.g. session_hardware).
+    if not getattr(app.root,'_combobox_wheel_guarded',False):
+        def _guard_combobox_wheel(event):
+            w=getattr(event,'widget',None)
+            cur=getattr(w,'master',None)
+            while cur is not None:
+                if isinstance(cur,tk.Canvas):
+                    try:
+                        if cur.cget('yscrollcommand'):
+                            cur.yview_scroll(int(-1*(event.delta/120)),'units')
+                            break
+                    except Exception:
+                        pass
+                cur=getattr(cur,'master',None)
+            return 'break'
+        app.root.bind_class('TCombobox','<MouseWheel>',_guard_combobox_wheel)
+        app.root._combobox_wheel_guarded=True
     container=parent or app.root
     box=ttk.LabelFrame(container,text='Dynamic Vector conductor',padding=6)
     if parent is None:
