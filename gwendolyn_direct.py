@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.51.5-alpha1"
+APP_VERSION = "0.51.6-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -890,7 +890,7 @@ READ_ONLY_PROHIBITION_RE = re.compile(
     r"|^(?:what|which)\s+(?:is|s|are|was|were|texture|variation|focus|top|bottom|profile|profiles|preset|presets|mode|state|status|settings?|options?|choices?|available|stroke|tempo|symphony)\b"
     r"|\b(?:what\s+(?:is|s|are))\s+(?:the\s+)?(?:current\s+)?(?:vector\s+)?(?:engine\s+state|running\s+status|output\s+status|connection\s+status|status|state|available|active|top\s+focus|bottom\s+focus|focus|texture|variation|stroke(?:\s+range)?|tempo|rolling\s+variety|depth\s+spread|moving\s+focus|symphony(?:\s+mix)?|preset|profile|profiles|settings?)\b"
     r"|\bis\s+(?:the\s+)?(?:vector|engine|output|rolling\s+variety|depth\s+spread|moving\s+focus|primary\s+restim|prostate\s+restim|secondary\s+restim|prostate|primary|secondary)\s+(?:on|off|enabled|disabled|running|stopped|active|paused|connected|disconnected|in\s+neutral)\b"
-    r"|\b(?:did|have)\s+you\s+(?:actually\s+)?(?:execute|run|apply|make|change|switch|increase|decrease|raise|lower|set|trigger|do|perform)\b"
+    r"|\b(?:did|have)\s+you\s+(?:actually\s+)?(?:execute[ds]?|run|appl(?:y|ied)|make|made|change[ds]?|switch(?:ed)?|increase[ds]?|decrease[ds]?|raise[ds]?|lower(?:ed)?|set|trigger(?:ed)?|do|done|perform(?:ed)?)\b"
     r"|\b(?:verify|check|confirm)\s+(?:against|with|from)\s+(?:the\s+)?(?:current\s+)?(?:vector\s+)?(?:state|status|records?|execution|ledger|log)\b"
     r"|\bearlier\s+you\s+(?:told|said|claimed|mentioned|reported)\b"
     r"|\b(?:execution\s+records?|action\s+ledger)\b"
@@ -926,11 +926,13 @@ def direct_vector_action(text: str, vector_stopped: bool = False) -> Optional[Tu
 
     event_context = bool(re.search(
         r"\b(?:custom event|event recipe|temporary (?:event|effect)|mcb (?:tease|throb|calm|intensity build|release)|"
-        r"clutch (?:tranquil|pulse wobble)|pulse (?:frequency|freq|width) shift|volume shift)\b",
+        r"clutch (?:tranquil|pulse wobble)|pulse (?:frequency|freq|width) shift|volume shift|"
+        r"(?:tease|throb|calm|release|tranquil)\s+(?:event|effect|recipe)|"
+        r"(?:trigger|run|start|play)\s+(?:a\s+|the\s+)?(?:tease|throb|calm|release|tranquil|intensity build|pulse wobble))\b",
         t,
     ))
     event_context = event_context or bool(
-        semantic_custom_event(t)
+        re.search(r"\b(?:mcb intensity build|intensity build|clutch pulse wobble|pulse wobble|pulse (?:frequency|freq|width) shift|volume shift|clutch tranquil)\b", t)
         and re.search(r"\b(?:use|trigger|run|start|begin|try|apply)\b", t)
     )
     if event_context and re.search(r"\b(?:cancel|clear|end|remove|stop)\b", t):
@@ -1918,6 +1920,8 @@ class GwendolynCore(AutonomousModulationMixin, ContinuityMixin):
         self.vector_autonomous_active = False
         self.vector_autonomous_held = False
         self.vector_autonomous_decision_count = 0
+        self.session_execution_history: List[Dict[str, Any]] = []
+        self._recovery_failed_until: Dict[str, float] = {}
         # Heart Phase Lab is perception only. In Vector mode it may pace the
         # generated L0 motion, but it never changes travel, gain or targeting.
         self.vector_motion_plan: Optional[Dict[str, Any]] = None
@@ -3362,6 +3366,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "output_enabled": s.get("output_enabled"),
             "running": s.get("running"),
             "restim": s.get("restim"),
+            "motion_source": s.get("motion_source"),
             "activity_rules": s.get("activity_rules"),
             "instance_pulses": s.get("instance_pulses"),
             "capabilities": s.get("capabilities"),
@@ -3723,15 +3728,24 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 if name == tool_name and key not in recent_keys:
                     recent_keys.append(key)
         order = recent_keys + [k for k in ("top_focus", "bottom_focus", "texture", "variation") if k not in recent_keys]
+        now = time.monotonic()
+        failed_map = getattr(self, "_recovery_failed_until", None) or {}
         for key in order:
-            if not capability_allowed(self.profile, name_for_key[key]):
+            tool_name = name_for_key[key]
+            if not capability_allowed(self.profile, tool_name):
                 continue
             current = self.current_vector_semantic.get(key)
             desired = baseline.get(key)
             if current is None or desired is None:
                 continue
             if str(current).strip().lower() != str(desired).strip().lower():
-                return name_for_key[key], {arg_for_key[key]: desired}
+                args = {arg_for_key[key]: desired}
+                if not self._semantic_choice_available(tool_name, args):
+                    continue
+                fail_key = f"{tool_name}:{json.dumps(args, sort_keys=True)}"
+                if now < float(failed_map.get(fail_key, 0.0)):
+                    continue
+                return tool_name, args
         # If semantic lanes are already at baseline but the excursion was created by
         # modifiers/gains, use a bounded restore from the recent action history.
         recent_names = [x.split(":", 1)[0] for x in reversed(self.intervention_recent_actions)]
@@ -3747,16 +3761,26 @@ This personality governs selection, pacing and interpretation—not Vector truth
         """Execute one due recovery and return grounded narration, if any."""
         action = self._deterministic_recovery_action()
         if not action:
+            # No valid recovery candidate exists (e.g. baseline profiles uncaptured):
+            # reset excursion counter cleanly so autonomous planning is never starved.
+            self.intervention_count = 0
             return None
         name, args = action
         log(f"STATE ARC deterministic recovery due sequence={self.intervention_sequence_number} action={name} {args}")
         result = self.execute_tool(name, args)
         if not isinstance(result, dict) or not result.get("ok", False):
             log(f"STATE ARC deterministic recovery failed sequence={self.intervention_sequence_number} action={name} {args}")
-            return "I tried to bring one part of Vector back toward baseline, but that recovery did not take. I’ve left the rest alone."
+            failed_map = getattr(self, "_recovery_failed_until", None)
+            if not isinstance(failed_map, dict):
+                failed_map = self._recovery_failed_until = {}
+            fail_key = f"{name}:{json.dumps(args, sort_keys=True)}"
+            failed_map[fail_key] = time.monotonic() + 180.0
+            self.proactive_snooze_until = max(
+                float(getattr(self, "proactive_snooze_until", 0.0) or 0.0),
+                time.monotonic() + 60.0,
+            )
+            return None
         if result.get("noop"):
-            # This should be rare because selection uses authoritative state. Do not
-            # falsely advance the sequence; another turn can select a different lane.
             log(f"STATE ARC deterministic recovery resolved as no-op action={name} {args}")
             return None
         return self._grounded_confirmation()
@@ -3782,7 +3806,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             "VECTOR STATE ARC (planning only; execution still requires normal grounding/approval):\n"
             f"sequence={self.intervention_sequence_number}; excursion_changes={self.intervention_count}/{self.intervention_target}; baseline_due={str(due).lower()}; "
             f"baseline={baseline}; current={current}; recent_actions={recent}.\n{directive}\n"
-            "Never propose setting a semantic control to the value it already has. Baseline means Normal texture, Normal variation, the configured Top focus and configured Bottom focus; partial lane restores are encouraged for contrast."
+            f"Never propose setting a semantic control to the value it already has. Configured baseline: {self._baseline_summary()}; partial lane restores are encouraged for contrast."
         )
 
     def narrative_enabled(self) -> bool:
@@ -4427,7 +4451,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
         'what do you suggest?' could hear a valid proposal that 'Please do' could
         not execute. Narrative Director needs proposal continuity everywhere.
         """
-        if not reply:
+        if not reply or getattr(self, "_turn_read_only", False):
             return False
         if re.search(r"\b(?:can(?:not|'t) change|unable to change|do not have|don't have|none of (?:the )?available)\b", reply, re.I):
             log("PROPOSAL capture suppressed for explicit inability statement")
@@ -4664,20 +4688,30 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 else:
                     if not self.vector_autonomous_active:
                         self.conductor.restart(time.monotonic())
-                    self.vector_autonomous_active = True
                     self.vector_autonomous_held = False
                     self.vector_autonomous_decision_count = 0
-                    self.last_meaningful_vector_change_at = time.monotonic() - self.vector_autonomous_interval_seconds()
-                    self.proactive_snooze_until = 0.0
                     self.pending_proposal_text = ""
                     self.pending_proposal_action = None
                     self.pending_proposal_at = 0.0
                     generated_result = None
                     if self.vector_autonomous_generates_motion():
+                        # Keep proactive_snooze_until pushed forward while the initial motion plan
+                        # is being designed so proactive_tick cannot race and emit a duplicate plan.
+                        now_arm = time.monotonic()
+                        self.last_proactive_proposal_at = now_arm
+                        self.proactive_snooze_until = now_arm + self.vector_autonomous_interval_seconds()
                         generated_result = self._design_and_apply_generated_motion(state)
                         if not generated_result.get("ok"):
                             raise RuntimeError(generated_result.get("error") or "Vector rejected generated motion")
                         self.vector_autonomous_decision_count = 1
+                        now_done = time.monotonic()
+                        self.last_meaningful_vector_change_at = now_done
+                        self.last_proactive_proposal_at = now_done
+                        self.proactive_snooze_until = now_done + self.vector_autonomous_interval_seconds()
+                    else:
+                        self.last_meaningful_vector_change_at = time.monotonic() - self.vector_autonomous_interval_seconds()
+                        self.proactive_snooze_until = 0.0
+                    self.vector_autonomous_active = True
                     self._journal_event("vector_autonomous_session_started", {
                         "decision_interval_seconds": self.vector_autonomous_interval_seconds(),
                         "narrative_arc": self.narrative_arc_template,
@@ -5386,7 +5420,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             beat, narrative = self.narrative_context(proactive=True)
             autonomous = bool(getattr(self, "vector_autonomous_active", False)
                               and not getattr(self, "vector_autonomous_held", False))
-            gm_state = state.get("generated_motion") if isinstance(state, dict) else None
+            gm_state = (state.get("motion_source") or state.get("generated_motion")) if isinstance(state, dict) else None
             motion_review_due = bool(isinstance(gm_state, dict) and gm_state.get("review_due"))
             if (autonomous and self.vector_autonomous_generates_motion()
                     and (motion_review_due or self.vector_autonomous_decision_count % 2 == 0)):
@@ -6616,6 +6650,14 @@ This personality governs selection, pacing and interpretation—not Vector truth
         """
         if not re.search(r"\b(?:surprise me|make a change and surprise me|choose for me|your choice|pick something|do something interesting|mix it up)\b", text or "", re.I):
             return None
+        # Respect Suggestive autonomy and idea/suggestion phrasing: never execute directly
+        # when the user only asked for an idea/suggestion or has not delegated execution.
+        if re.search(r"\b(?:with\s+an?\s+(?:idea|suggestion|proposal|option)|suggest(?:ion)?|what\s+would\s+you\s+suggest)\b", text or "", re.I):
+            return None
+        autonomy = str((getattr(self, "profile", None) or {}).get("autonomy") or "Suggestive").strip().lower()
+        explicit_apply = bool(re.search(r"\b(?:apply|execute|make\s+a\s+change|change\s+it|do\s+it\s+now)\b", text or "", re.I))
+        if autonomy != "delegated" and not explicit_apply:
+            return None
         try:
             self._refresh_authoritative_state(timeout=1.0)
         except Exception:
@@ -6637,7 +6679,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
             name, args = action
             label = f"{name}:{json.dumps(args, ensure_ascii=False, sort_keys=True)}"
             from gwendolyn_vacuglide import tool_available
-            if not tool_available(self.profile, name) or label in recent or self._action_is_noop(name, args):
+            if (not tool_available(self.profile, name) or not self._semantic_choice_available(name, args)
+                    or label in recent or self._action_is_noop(name, args)):
                 continue
             eligible.append(action)
         if not eligible:
@@ -6943,6 +6986,79 @@ This personality governs selection, pacing and interpretation—not Vector truth
             f"with about {remaining / 60.0:.1f} minutes remaining."
         )
 
+    def _deterministic_diagnostic_reply(self, text: str, state: Optional[Dict[str, Any]] = None) -> Optional[str]:
+        """Answer factual read-only diagnostic/history questions directly from verified Vector state."""
+        t = norm_words(text)
+        if not t or not is_read_only_or_prohibited_request(t):
+            return None
+        asks_profiles = bool(re.search(
+            r"\b(?:which|what|list)\b.*\b(?:texture|variation|symphony|profiles?)\b.*\b(?:available|captured)\b"
+            r"|\bavailable\s+(?:texture|variation|symphony|profiles?)\b", t))
+        asks_history = bool(re.search(
+            r"\b(?:have\s+you\s+changed\s+anything|what\s+(?:have\s+you|you)\s+executed|execution\s+records?|"
+            r"did\s+you\s+(?:actually\s+)?execute|what\s+remains\s+(?:merely\s+)?a\s+suggestion)\b", t))
+        asks_status = bool(re.search(
+            r"\b(?:engine\s+state|running\s+status|output\s+status|connection\s+status|restim\s+connection|"
+            r"review\s+due|motion\s+plan|current\s+vector\s+state)\b", t))
+        if not (asks_profiles or asks_history or asks_status):
+            return None
+        s = state if isinstance(state, dict) else (getattr(self, "last_live_state", None) or {})
+        parts: List[str] = []
+        if asks_status:
+            eng = s.get("engine_state") or ("Running" if s.get("running") else "Stopped")
+            out_en = s.get("output_enabled")
+            restim = s.get("restim") or {}
+            p_conn = restim.get("primary_connected")
+            s_conn = restim.get("prostate_connected")
+            sem = s.get("semantic") or {}
+            sg = s.get("spatial_gain") or {}
+            top_g = (sg.get("top") or {}).get("gain_percent") if isinstance(sg, dict) else None
+            bot_g = (sg.get("bottom") or {}).get("gain_percent") if isinstance(sg, dict) else None
+            parts.append(
+                f"Vector state: engine={eng}, running={s.get('running')}, output_enabled={out_en}; "
+                f"Primary ReStim connected={p_conn}, Prostate ReStim connected={s_conn}; "
+                f"Top focus={sem.get('top_focus')}, Bottom focus={sem.get('bottom_focus')}, "
+                f"Texture={sem.get('texture')}, Variation={sem.get('variation')}, Symphony Mix={sem.get('symphony_mix')}"
+                + (f", Top gain={top_g}%, Bottom gain={bot_g}%" if (top_g is not None or bot_g is not None) else "")
+                + "."
+            )
+            ms = s.get("motion_source") or s.get("generated_motion") or {}
+            if isinstance(ms, dict) and ms:
+                parts.append(
+                    f"Motion source: source={ms.get('source')}, active={ms.get('active')}, "
+                    f"sequence={ms.get('sequence')}, plan_elapsed_seconds={ms.get('plan_elapsed_seconds')}, "
+                    f"review_due={ms.get('review_due')}."
+                )
+        if asks_profiles:
+            sem_caps = ((s.get("capabilities") or {}).get("commands") or {}).get("semantic") or {}
+            def _fmt(key: str, label: str) -> str:
+                entry = sem_caps.get(key)
+                if isinstance(entry, dict) and "available" in entry and entry["available"] is not None:
+                    vals = [str(v) for v in entry["available"]]
+                    return f"{label}: {', '.join(vals) if vals else 'none captured'}"
+                return f"{label}: unknown"
+            parts.append(
+                "Available profiles confirmed by Vector — "
+                + "; ".join((
+                    _fmt("texture", "Texture"),
+                    _fmt("variation", "Variation"),
+                    _fmt("symphony_mix", "Symphony Mix"),
+                )) + "."
+            )
+        if asks_history:
+            hist = list(getattr(self, "session_execution_history", None) or [])
+            if hist:
+                items = [f"{h['at']} {h['name']} {h['args']}" for h in hist[-10:]]
+                parts.append("Executed Vector commands this session: " + "; ".join(items) + ".")
+            else:
+                parts.append("Executed Vector commands this session: none.")
+            pend = getattr(self, "pending_proposal_action", None)
+            if pend:
+                parts.append(f"Pending unexecuted proposal: {pend[0]} {pend[1]}.")
+            else:
+                parts.append("Pending unexecuted proposals: none.")
+        return " ".join(parts) if parts else None
+
     def handle_text(self, text: str, timings: Optional[Timings] = None) -> None:
         timings = timings or Timings()
         # Explicit media opening owns its own task and real Windows receipt.
@@ -7072,6 +7188,16 @@ This personality governs selection, pacing and interpretation—not Vector truth
             else:
                 live = self.live_context()
                 live_heading = "LIVE VECTOR STATE NOW:\n"
+            if SESSION_MODE == "vector" and read_only_turn:
+                diag_reply = self._deterministic_diagnostic_reply(text, self.last_live_state)
+                if diag_reply:
+                    log("DIAGNOSTIC deterministic verified reply emitted (bypassed LLM/rewrite)")
+                    self.history.append({"role": "user", "content": text})
+                    self.history.append({"role": "assistant", "content": diag_reply})
+                    self.trim_history()
+                    diag_reply = self._publish_reply(diag_reply)
+                    self.enqueue_voice(diag_reply, timings, voice_id=self.next_voice_tx("DIAGNOSTIC"))
+                    return
             self.observe_preference_evidence(text)
             beat, narrative = self.narrative_context(proactive=False)
             system = (self.system_prompt + "\n\n" + live_heading + live +

@@ -350,7 +350,7 @@ def install(gw, log=print):
 
     def _delegated_surprise_action(self, text):
         chosen = surprise(self, text)
-        if not _SURPRISE.search(str(text or '')):
+        if chosen is None or not _SURPRISE.search(str(text or '')):
             return chosen
         from gwendolyn_vacuglide import tool_available
         import json

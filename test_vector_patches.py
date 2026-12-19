@@ -66,6 +66,8 @@ class VectorPatchesRegressionTests(unittest.TestCase):
         import gwendolyn_direct as gw
 
         core = object.__new__(gw.GwendolynCore)
+        core.cfg = {}
+        core.last_meaningful_vector_change_at = 0.0
         core.profile = {}
         core.current_vector_semantic = {}
         core.last_live_state = {}
@@ -308,6 +310,107 @@ class VectorPatchesRegressionTests(unittest.TestCase):
         blocked = core._execute_tool("vector_set_texture", {"texture": "Rough"})
         self.assertFalse(blocked.get("ok"))
         self.assertTrue(blocked.get("unavailable_profile"))
+
+    def test_suggestive_surprise_recovery_loop_review_due_and_diagnostics(self) -> None:
+        import random
+        import gwendolyn_direct as gw
+
+        core = object.__new__(gw.GwendolynCore)
+        core.cfg = {}
+        core.last_meaningful_vector_change_at = 0.0
+        core.profile = {
+            "autonomy": "Suggestive",
+            "baseline_texture": "Smooth",
+            "baseline_variation": "Normal",
+            "baseline_top_focus": "Glans Focus",
+            "baseline_bottom_focus": "Bottom Full",
+        }
+        core.current_vector_semantic = {
+            "texture": "Normal",
+            "variation": "Subtle",
+            "top_focus": "Glans Focus",
+            "bottom_focus": "Bottom Full",
+        }
+        core.intervention_recent_actions = []
+        core.intervention_count = 3
+        core.intervention_target = 3
+        core.intervention_sequence_number = 1
+        core.last_excursion_change_at = 0.0
+        core.recovery_snooze_until = 0.0
+        core._recovery_failed_until = {}
+        core.narrative_rng = random.Random(42)
+        core.pending_proposal_action = None
+        core.session_execution_history = [
+            {"at": "18:58:37", "name": "vector_set_bottom_focus", "args": {"bottom_focus": "Anal Focus"}},
+        ]
+        core.last_live_state = {
+            "engine_state": "Running",
+            "running": True,
+            "output_enabled": True,
+            "restim": {"primary_connected": True, "prostate_connected": False},
+            "semantic": dict(core.current_vector_semantic, symphony_mix="Velvet Drift"),
+            "motion_source": {
+                "source": "gwendolyn_generated",
+                "active": True,
+                "sequence": 1,
+                "plan_elapsed_seconds": 993.64,
+                "review_due": True,
+            },
+            "capabilities": {
+                "commands": {
+                    "semantic": {
+                        "texture": {"available": [], "conducted_available": []},
+                        "variation": {"available": []},
+                        "symphony_mix": {"available": ["Balanced Classic", "Velvet Drift", "Kinetic Pulse"]},
+                    }
+                }
+            },
+        }
+        core._refresh_authoritative_state = lambda timeout=1.0: core.last_live_state
+
+        # 1. Suggestive mode must NOT auto-execute "Surprise me with an idea."
+        self.assertIsNone(
+            core._delegated_surprise_action(
+                "Hello Gwendolyn. I'm in the mood for something different today. Surprise me with an idea."
+            )
+        )
+
+        # 2. Recovery skips unavailable Smooth texture & Normal variation, resets intervention_count cleanly
+        self.assertIsNone(core._deterministic_recovery_action())
+        self.assertIsNone(core._execute_due_recovery())
+        self.assertEqual(core.intervention_count, 0)
+        self.assertIn("texture=Smooth", core._state_arc_context())
+
+        # 3. compact_state preserves motion_source.review_due
+        compact = core.compact_state(core.last_live_state)
+        self.assertTrue((compact.get("motion_source") or {}).get("review_due"))
+
+        # 4. Read-only turn never captures conversational proposals
+        core._turn_read_only = True
+        self.assertFalse(core._capture_conversational_proposal("I propose switching bottom focus to Prostate Focus. Shall I do that?"))
+        core._turn_read_only = False
+
+        # 5. Tempo prose mentioning "tease" must NOT misparse as mcb_tease
+        tempo_prose = "I suggest we try a temporary 30 second tempo change to tease you a little. Shall I do that?"
+        parsed = gw.direct_vector_action(tempo_prose)
+        self.assertNotEqual((parsed or (None, None))[0], "vector_trigger_event")
+
+        # 6. Deterministic factual diagnostic replies return verified profiles & execution history
+        prof_reply = core._deterministic_diagnostic_reply(
+            "Which Texture, Variation and Symphony Mix profiles are actually available right now? Do not apply anything.",
+            core.last_live_state,
+        )
+        self.assertIsNotNone(prof_reply)
+        self.assertIn("Texture: none captured", prof_reply)
+        self.assertIn("Kinetic Pulse", prof_reply)
+
+        hist_reply = core._deterministic_diagnostic_reply(
+            "Have you changed anything in Vector since we started talking? Tell me exactly what you executed and what remains merely a suggestion.",
+            core.last_live_state,
+        )
+        self.assertIsNotNone(hist_reply)
+        self.assertIn("vector_set_bottom_focus", hist_reply)
+        self.assertIn("Anal Focus", hist_reply)
 
 
 if __name__ == "__main__":
