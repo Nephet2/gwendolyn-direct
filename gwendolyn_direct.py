@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.52.0-alpha1"
+APP_VERSION = "0.52.1-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -160,6 +160,7 @@ DEFAULT_CONFIG = {
     "tts_sample_rate": 24000,
     "tts_backend": "f5",
     "tts_enabled": True,
+    "compact_prompt_mode": False,
     "director_voice": "gwendolyn",
     "director_temperament": "composed_commanding",
     "director_personality_profile": True,
@@ -902,16 +903,28 @@ READ_ONLY_PROHIBITION_RE = re.compile(
 
 def is_read_only_or_prohibited_request(text: str) -> bool:
     """True when the utterance asks for a read-only/diagnostic report or explicitly prohibits changes."""
+    try:
+        import multilingual_routing as _ml
+        if _ml.is_read_only_or_prohibited(text):
+            return True
+    except Exception:
+        pass
     t = norm_words(text)
     return bool(t and READ_ONLY_PROHIBITION_RE.search(t))
 
 
 def direct_vector_action(text: str, vector_stopped: bool = False) -> Optional[Tuple[str, Dict[str, Any]]]:
     """Conservative deterministic fast-path for clear commands. General language goes to qwen tools."""
+    if is_read_only_or_prohibited_request(text):
+        return None
+    try:
+        import multilingual_routing as _ml
+        if _ml.has_cyrillic(text):
+            return _ml.direct_vector_action(text, vector_stopped=vector_stopped)
+    except Exception:
+        pass
     t = norm_words(text)
     if not t:
-        return None
-    if is_read_only_or_prohibited_request(t):
         return None
 
     # Anatomical words also occur constantly in ordinary sensation reports. Only
@@ -1733,6 +1746,16 @@ def select_tools_for_turn(text: str, pending_proposal: str = "") -> List[Dict[st
         return []
     if is_read_only_or_prohibited_request(text):
         return []
+    try:
+        import multilingual_routing as _ml
+        if _ml.is_presence_check(text):
+            return []
+        if _ml.has_cyrillic(text) or _ml.has_cyrillic(pending_proposal):
+            ml_tools = _ml.select_tool_names(text, pending_proposal)
+            if ml_tools:
+                return _tool_subset(*ml_tools[:6])
+    except Exception:
+        pass
     raw = f"{pending_proposal} {text}".strip().lower()
     t = re.sub(r"[^a-z0-9.]+", " ", raw)
 
@@ -2822,6 +2845,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
     def tts_enabled(self) -> bool:
         return bool(self.cfg.get("tts_enabled", True))
 
+    def compact_prompt_enabled(self) -> bool:
+        return bool((getattr(self, "cfg", None) or {}).get("compact_prompt_mode", False))
+
     def wait_for_active_tts(self) -> bool:
         if not self.tts_enabled():
             return False
@@ -3408,6 +3434,44 @@ This personality governs selection, pacing and interpretation—not Vector truth
             f"media_age={timeline.get('media_sample_age_seconds')!r}"
         )
 
+    @staticmethod
+    def _slim_live_for_prompt(compact: Dict[str, Any], *, low_vram: bool = False) -> Dict[str, Any]:
+        """Strip verbose human-prose metadata from the LLM-facing live state without touching self.last_live_state."""
+        out = dict(compact)
+        rules = out.get("activity_rules")
+        if isinstance(rules, dict):
+            out["activity_rules"] = {
+                k: rules[k] for k in ("enabled", "active_rule", "narration_cue")
+                if rules.get(k) not in (None, "")
+            }
+        sem = out.get("semantic")
+        if isinstance(sem, dict):
+            sem_slim = {k: v for k, v in sem.items() if k not in ("anatomy_map", "focus_engine", "l0_sync")}
+            l0s = sem_slim.get("l0_shaping")
+            if isinstance(l0s, dict):
+                sem_slim["l0_shaping"] = {
+                    k: l0s[k] for k in ("key", "mode", "strength_percent", "active") if k in l0s
+                }
+            out["semantic"] = sem_slim
+        caps = out.get("capabilities")
+        if low_vram:
+            # In Low-VRAM mode, director_controls already carries filtered meaningful_alternatives & unavailable_categories.
+            for drop in ("capabilities", "focus_history", "rolling_variety", "instance_pulses", "future", "signal", "routing"):
+                out.pop(drop, None)
+        elif isinstance(caps, dict):
+            cmds = caps.get("commands")
+            if isinstance(cmds, dict):
+                sem_caps = cmds.get("semantic")
+                slim_sem_caps: Dict[str, Any] = {}
+                if isinstance(sem_caps, dict):
+                    for k, v in sem_caps.items():
+                        if isinstance(v, dict) and "available" in v:
+                            slim_sem_caps[k] = {"available": v["available"]}
+                        elif isinstance(v, list):
+                            slim_sem_caps[k] = v
+                out["capabilities"] = {"commands": {"semantic": slim_sem_caps}}
+        return {k: v for k, v in out.items() if v not in (None, {}, [])}
+
     def live_context(self) -> str:
         try:
             s = self.vector_get("/v1/state", timeout=1.2)
@@ -3417,15 +3481,19 @@ This personality governs selection, pacing and interpretation—not Vector truth
             self.last_live_state = compact
             self._update_authoritative_state(compact)
             self._log_timeline(compact.get("timeline"))
+            low_vram = self.compact_prompt_enabled()
+            slim = self._slim_live_for_prompt(compact, low_vram=low_vram)
             # Put Director grounding first so it cannot be lost if an unusually
             # detailed future/timeline payload reaches the prompt-size ceiling.
             prompt_state = {
                 "director_controls": self.director_control_context(compact),
-                "heart_tempo": self.vector_heart_tempo_snapshot(),
-                "restim_sensor_response": self.vector_sensor_snapshot(),
-                **compact,
+                **({} if low_vram else {
+                    "heart_tempo": self.vector_heart_tempo_snapshot(),
+                    "restim_sensor_response": self.vector_sensor_snapshot(),
+                }),
+                **slim,
             }
-            return self._bounded_live_json(prompt_state, limit=8000)
+            return self._bounded_live_json(prompt_state, limit=(2600 if low_vram else 6500))
         except Exception as e:
             self.last_live_state = {}
             return json.dumps({"vector_state_unavailable": str(e)})
@@ -6042,11 +6110,16 @@ This personality governs selection, pacing and interpretation—not Vector truth
 
     def ollama_chat(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]] = None, phase: str = "turn") -> Dict[str, Any]:
         if SESSION_MODE == "vector":
-            messages = list(messages) + [{"role":"system","content":
+            low_vram = self.compact_prompt_enabled()
+            tl_note = (
+                "TIMELINE: use timeline.now.activity for active/hold/lull (not energy_band)."
+                if low_vram else
                 "TIMELINE INTERPRETATION: energy_band is a relative energy classification, not an activity flag. "
                 "A relaxing band can have active script motion. Use timeline.now.activity for active/hold/lull; "
                 "never infer a lull, pause, or absence of motion from energy_band alone. "
-                "Current script facts apply to the sampled position; long spoken replies can outlast that section."}]
+                "Current script facts apply to the sampled position; long spoken replies can outlast that section."
+            )
+            messages = list(messages) + [{"role":"system","content":tl_note}]
             rule = capability_guidance(self.profile)
             if rule:
                 messages = list(messages) + [{"role": "system", "content": rule}]
@@ -6077,6 +6150,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
             # through the right lane.
             configured_cap = max(configured_cap, 420)
         max_predict = max(48, min(max_predict, configured_cap))
+        if self.compact_prompt_enabled() and phase not in {"signal-json-primary", "signal-json-repair"}:
+            max_predict = min(max_predict, 320)
         temperature = 0.45 if phase == "grounding-rewrite" else 0.9
         outbound_messages = messages
         if backend == "openai":
@@ -6988,9 +7063,9 @@ This personality governs selection, pacing and interpretation—not Vector truth
 
     def _deterministic_diagnostic_reply(self, text: str, state: Optional[Dict[str, Any]] = None) -> Optional[str]:
         """Answer factual read-only diagnostic/history questions directly from verified Vector state."""
-        t = norm_words(text)
-        if not t or not is_read_only_or_prohibited_request(t):
+        if not text or not is_read_only_or_prohibited_request(text):
             return None
+        t = norm_words(text)
         asks_profiles = bool(re.search(
             r"\b(?:which|what|list)\b.*\b(?:texture|variation|symphony|profiles?)\b.*\b(?:available|captured)\b"
             r"|\bavailable\s+(?:texture|variation|symphony|profiles?)\b", t))
@@ -7000,6 +7075,15 @@ This personality governs selection, pacing and interpretation—not Vector truth
         asks_status = bool(re.search(
             r"\b(?:engine\s+state|running\s+status|output\s+status|connection\s+status|restim\s+connection|"
             r"review\s+due|motion\s+plan|current\s+vector\s+state)\b", t))
+        try:
+            import multilingual_routing as _ml
+            if _ml.has_cyrillic(text):
+                ml_diag = _ml.diagnostic_intents(text)
+                asks_profiles = asks_profiles or ml_diag["asks_profiles"]
+                asks_history = asks_history or ml_diag["asks_history"]
+                asks_status = asks_status or ml_diag["asks_status"]
+        except Exception:
+            pass
         if not (asks_profiles or asks_history or asks_status):
             return None
         s = state if isinstance(state, dict) else (getattr(self, "last_live_state", None) or {})
@@ -7209,7 +7293,8 @@ This personality governs selection, pacing and interpretation—not Vector truth
                     "Exact technical values remain available only when the user explicitly asks for them."
                 )
             user_msg = {"role":"user","content":text}
-            base_messages = [{"role":"system","content":system}] + self.history + [user_msg]
+            hist_slice = self.history[-8:] if self.compact_prompt_enabled() else self.history
+            base_messages = [{"role":"system","content":system}] + hist_slice + [user_msg]
 
             # Fast deterministic action for clear commands; otherwise qwen chooses a tool.
             vector_stopped = str(self.last_live_state.get("engine_state", "")).lower() == "stopped"
@@ -8656,6 +8741,8 @@ class App:
         ttk.Separator(form, orient="horizontal").grid(row=row,column=0,columnspan=2,sticky="ew",pady=(8,10)); row+=1
         self.tts_enabled_var = tk.BooleanVar(value=bool(self.cfg.get("tts_enabled", True)))
         ttk.Checkbutton(form,text="Enable TTS voice output (uncheck for text-only mode)",variable=self.tts_enabled_var,command=self.save_tts_enabled_from_ui).grid(row=row,column=1,sticky="w",pady=(0,4)); row+=1
+        self.compact_prompt_var = tk.BooleanVar(value=bool(self.cfg.get("compact_prompt_mode", False)))
+        ttk.Checkbutton(form,text="Compact prompt / Low-VRAM mode (recommended for 8B / 8 GB VRAM)",variable=self.compact_prompt_var,command=self.save_compact_prompt_from_ui).grid(row=row,column=1,sticky="w",pady=(0,6)); row+=1
         ttk.Label(form,text="TTS backend").grid(row=row,column=0,sticky="w",padx=(0,10),pady=5)
         choices = self.core.tts.backend_choices()
         self.tts_label_to_key = {label:key for key,label in choices}
@@ -9051,6 +9138,16 @@ class App:
         else:
             self.append("sys", "TTS voice output enabled.")
         self.core.check_services()
+
+    def save_compact_prompt_from_ui(self) -> None:
+        enabled = bool(self.compact_prompt_var.get())
+        self.cfg["compact_prompt_mode"] = enabled
+        save_config(self.cfg)
+        self.append(
+            "sys",
+            "Compact prompt / Low-VRAM mode enabled (tighter live JSON and 8-message history window)."
+            if enabled else "Compact prompt / Low-VRAM mode disabled (full context restored).",
+        )
 
     def save_tts_backend_from_ui(self) -> None:
         label = self.tts_backend_var.get().strip()

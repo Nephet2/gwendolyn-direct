@@ -198,6 +198,87 @@ BUILTIN_SCENARIOS: tuple[ScenarioPack, ...] = (
         },
         mood_drift=("warm_intimate", "warm_intimate", "warm_intimate"),
     ),
+    ScenarioPack(
+        key="iron_velvet",
+        label="Iron & Velvet — Strict Discipline",
+        tagline="Cool, crisp authority, sharp focus isolation, and disciplined restraint until she grants release.",
+        temperament="strict_distant",
+        narrative_arc="Contrast / restraint",
+        opening_cue=(
+            "Establish crisp, unambiguous control immediately — tell him not to anticipate you, "
+            "and that composure will be judged before any reward is considered."
+        ),
+        acts={
+            "opening": "Act 1 (Inspection): Crisp, economical direction and tight anatomical focus to demand stillness.",
+            "escalation": "Act 2 (Discipline): Alternate sharp upper focus with deep contrary motion and sudden pulls back.",
+            "culmination": "Act 3 (The Test): Hold a demanding, unmistakable peak to measure his composure.",
+            "denouement": "Act 4 (Dismissal): Step cleanly back to baseline with cool, measured acknowledgement.",
+        },
+        closing_cue="Acknowledge his obedience briskly as outputs settle back to stillness.",
+        sensory_preferences={
+            "symphony_mix": ("Kinetic Pulse", "Contrary Motion", "Anchored Groove"),
+            "prostate_harmony": ("Contrary Motion", "Deep Undertow"),
+            "focus": ("Glans Focus", "Root Focus", "Prostate Focus", "Anal Focus"),
+            "shaping": ("as_written", "adaptive"),
+            "events": ("clutch_spike", "tap_tap", "mcb_throb", "mcb_edge", "pulse_width_shift"),
+            "note": "Favor crisp focus isolation, sharp pulse feel, and disciplined restraint without unnecessary warmth.",
+        },
+        mood_drift=("strict_distant", "strict_distant", "composed_commanding"),
+    ),
+    ScenarioPack(
+        key="guiding_hand",
+        label="The Guiding Hand — Tender & Firm",
+        tagline="Warm, protective authority that rewards patience and steady breathing with deep, enveloping swells.",
+        temperament="tender_firm",
+        narrative_arc="Challenge / relief",
+        opening_cue=(
+            "Welcome him warmly while taking clear, steady charge — reassure him that if he stays "
+            "composed and follows your cues, you will look after every swell."
+        ),
+        acts={
+            "opening": "Act 1 (Reassurance & Rule): Set a warm, protective tone with clear expectations and gentle sweeps.",
+            "escalation": "Act 2 (Steady Challenge): Deepen the sensation gradually, praising his breathing and composure through each rise.",
+            "culmination": "Act 3 (Earned Reward): Let upper and lower sensations meet in a full, warm, enveloping crest.",
+            "denouement": "Act 4 (Warm Praise): Ease down tenderly, praising his steadiness as he settles into afterglow.",
+        },
+        closing_cue="Close with genuine praise and warm reassurance as everything winds down.",
+        sensory_preferences={
+            "symphony_mix": ("Anchored Groove", "Velvet Drift", "Balanced Classic"),
+            "prostate_harmony": ("Warm Interval", "Deep Undertow", "Tidal Swell (lagging)"),
+            "focus": ("Prostate Focus", "Lower Shaft Focus", "Top Sweep", "Top Full"),
+            "shaping": ("virtual_inertia", "soft_reversals"),
+            "events": ("heartbeat", "caress", "mcb_intensity_build", "mcb_calm", "breath"),
+            "note": "Pair firm, deliberate builds with warm praise and soft caress/breath breathers.",
+        },
+        mood_drift=("tender_firm", "tender_firm", "warm_intimate"),
+    ),
+    ScenarioPack(
+        key="midnight_overture",
+        label="Midnight Overture — Poetic Crescendo",
+        tagline="Theatrical four-movement symphony of suspenseful hushes, dramatic reversals, and a sweeping finale.",
+        temperament="poetic_dramatic",
+        narrative_arc="Slow burn",
+        opening_cue=(
+            "Frame the session like an intimate nocturnal performance — quiet opening notes, "
+            "rising suspense, and a promised finale that will arrive only when the tension is ripe."
+        ),
+        acts={
+            "opening": "Act 1 (Overture): Evocative imagery and slow, sweeping waves that set a hushed stage.",
+            "escalation": "Act 2 (Rising Action): Layer bright counterpoint and suspenseful lulls before each dramatic surge.",
+            "culmination": "Act 3 (Crescendo): Bring every layer together in a sweeping, unforgettable dual swell.",
+            "denouement": "Act 4 (Curtain Fall): Let the music dissolve into a lingering, velvet quiet.",
+        },
+        closing_cue="Draw the curtain with vivid, lingering imagery as everything fades to stillness.",
+        sensory_preferences={
+            "symphony_mix": ("Contrary Motion", "Velvet Drift", "Kinetic Pulse"),
+            "prostate_harmony": ("Tidal Swell (lagging)", "Bright Counterpoint", "Deep Undertow"),
+            "focus": ("Top Sweep", "Glans Focus", "Prostate Focus", "Bottom Full"),
+            "shaping": ("virtual_inertia", "adaptive"),
+            "events": ("mcb_intensity_build", "mcb_throb", "mcb_edge", "breath", "clutch_tantalize"),
+            "note": "Play with dramatic dynamic range — hush into swell, vivid counterpoint, and a sweeping Act 3 crescendo.",
+        },
+        mood_drift=("poetic_dramatic", "poetic_dramatic", "sensual_hypnotic"),
+    ),
 )
 
 

@@ -76,6 +76,9 @@ class TemperamentTests(unittest.TestCase):
     def test_new_temperaments_and_sensory_signatures(self) -> None:
         self.assertEqual(temperament.resolve_temperament("sensual_hypnotic").label, "Sensual & Hypnotic")
         self.assertEqual(temperament.resolve_temperament("clinical_curious").label, "Clinical & Curious")
+        self.assertEqual(temperament.resolve_temperament("tender_firm").label, "Tender & Firm")
+        self.assertEqual(temperament.resolve_temperament("poetic_dramatic").label, "Poetic & Dramatic")
+        self.assertGreaterEqual(len(temperament.TEMPERAMENTS), 8)
         for t in temperament.TEMPERAMENTS:
             sig = temperament.sensory_signature_for({"director_temperament": t.key})
             self.assertIn("preferred_symphony_mix", sig)
@@ -89,7 +92,10 @@ class TemperamentTests(unittest.TestCase):
 
         packs = scenarios.list_scenarios()
         keys = {p.key for p in packs}
-        self.assertTrue({"quiet_study", "velvet_tease", "calibration_lab", "deep_focus", "after_hours"} <= keys)
+        self.assertTrue({
+            "quiet_study", "velvet_tease", "calibration_lab", "deep_focus", "after_hours",
+            "iron_velvet", "guiding_hand", "midnight_overture",
+        } <= keys)
 
         pack = scenarios.resolve_scenario("quiet_study")
         self.assertIsNotNone(pack)
@@ -167,6 +173,36 @@ class TemperamentTests(unittest.TestCase):
         self.assertIn("Red light", mercy_reply)
         self.assertEqual(core.calls[-1][0], "vector_trigger_event")
         self.assertEqual(core.calls[-1][1]["event"], "mcb_release")
+
+        # 6. Deeper or Brighter? (follow under tender_firm, flip under poetic_dramatic)
+        core.cfg["director_temperament"] = "tender_firm"
+        c_start = vg.process_voice_game_turn(core, "Let's play deeper or brighter")
+        self.assertIsNotNone(c_start)
+        self.assertEqual(vg.active_game(core), vg.GAME_CONTRAST)
+        c_follow = vg.process_voice_game_turn(core, "Deeper")
+        self.assertIsNotNone(c_follow)
+        self.assertIn("Prostate Focus", c_follow)
+        self.assertEqual(core.calls[-1], ("vector_set_bottom_focus", {"bottom_focus": "Prostate Focus"}))
+
+        core.cfg["director_temperament"] = "poetic_dramatic"
+        c_flip = vg.process_voice_game_turn(core, "Deeper")
+        self.assertIsNotNone(c_flip)
+        self.assertIn("Glans Focus", c_flip)
+        self.assertEqual(core.calls[-1], ("vector_set_top_focus", {"top_focus": "Glans Focus"}))
+
+        # 7. Hold Still (Composure) — starts tease, escalates on holding, eases on mercy
+        comp_start = vg.process_voice_game_turn(core, "Start hold still")
+        self.assertIsNotNone(comp_start)
+        self.assertEqual(vg.active_game(core), vg.GAME_COMPOSURE)
+        self.assertEqual(core.calls[-1][1]["event"], "mcb_tease")
+
+        comp_hold = vg.process_voice_game_turn(core, "I'm steady, ready for more")
+        self.assertIsNotNone(comp_hold)
+        self.assertEqual(core.calls[-1][1]["event"], "mcb_throb")
+
+        comp_mercy = vg.process_voice_game_turn(core, "Too much, mercy")
+        self.assertIsNotNone(comp_mercy)
+        self.assertEqual(core.calls[-1][1]["event"], "mcb_calm")
 
 
 if __name__ == "__main__":

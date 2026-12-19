@@ -5,6 +5,12 @@ from tempo_dialogue import offer_tempo, tempo_only
 PULSE_TOOL='vector_secondary_pulse'
 
 def control_intent(text):
+    try:
+        import multilingual_routing as _ml
+        ml_res=_ml.control_intent(text)
+        if ml_res is not None:return ml_res
+    except Exception:
+        pass
     t=re.sub(r'[^a-z0-9+%.\-]+',' ',str(text).lower()).strip()
     # Discussion, reported sensation and requests for narration are not controls.
     if re.search(r'\b(?:tell|describe|narrate|story|talk|conversation|topic|explain|imagine|remember|why|what would|what can|report|read[\s\-]+only|no changes?|check if|check whether|verify if|verify whether)\b',t):return False
@@ -21,7 +27,13 @@ def control_intent(text):
 def pending_approval(core,text):
     t=str(text).strip().lower().rstrip('.!')
     if t in ('can you do that?','could you do that?'):t=t[:-1]
-    if not re.fullmatch(r'(?:yes|yes please|please do|yes do it|yes please do|do it|go ahead|please proceed|proceed|can you do that|could you do that)',t):return False
+    bg_approved=False
+    try:
+        import multilingual_routing as _ml
+        bg_approved=_ml.is_approval(text)
+    except Exception:
+        bg_approved=False
+    if not bg_approved and not re.fullmatch(r'(?:yes|yes please|please do|yes do it|yes please do|do it|go ahead|please proceed|proceed|can you do that|could you do that)',t):return False
     proposal=getattr(core,'pending_proposal_text','')
     if not proposal or not getattr(core,'pending_proposal_action',None):return False
     if time.monotonic()-getattr(core,'pending_proposal_at',0)>90:return False

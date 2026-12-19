@@ -286,6 +286,84 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
             ),
         },
     ),
+    Temperament(
+        key="tender_firm",
+        label="Tender & Firm",
+        summary="Protective, warmly authoritative, praising composure while holding clear expectations.",
+        prompt_note=(
+            "RELATIONAL TONE — TENDER & FIRM: Keep your voice warm, protective, and unmistakably "
+            "in charge. Hold clear expectations and guide him steadily, rewarding patience and "
+            "composure with genuine praise and reassuring warmth."
+        ),
+        stock={
+            "arming": (
+                "Good — settle back and leave everything to me. I'll guide you carefully, and I expect you to follow my pace.",
+                "I have the controls now. Stay steady for me, breathe evenly, and let me look after every shift.",
+                "You're safe with me — hands off the wheel now, and let's see how well you listen.",
+                "Take a slow breath and trust my lead. I'm taking charge of the rhythm from here.",
+                "Relax your shoulders and stay attentive; I have the session now, firm and unhurried.",
+                "Let me take care of the pacing. Stay composed for me and I'll make sure it's worth it.",
+            ),
+            "forced_red": (
+                "You held that beautifully — I'm bringing the intensity down now so you can catch your breath.",
+                "That's enough for that stretch, well done. I'm lowering the intensity gently.",
+                "Good — let yourself soften for a moment while I ease the intensity off.",
+                "Rest right there for me; I'm turning the intensity down to give you a steady breather.",
+                "I'm dialling the intensity down now. Breathe out slowly and stay present with me.",
+                "You've earned a soft pause — I'm bringing the intensity down for a moment.",
+            ),
+            "red_end": (
+                "Back to your steady baseline now — nicely held. Stay right here with me.",
+                "There you go, right back where we began. Keep your breathing smooth and calm.",
+                "Settled back at baseline. You're doing very well — wait for my next cue.",
+                "Back to your familiar rhythm now, warm and steady.",
+            ),
+            "farewell": (
+                "Well done today. Everything is stopped and saved — rest well, and I'll look after you again next time.",
+                "You did wonderfully. Everything is tucked away safely — take good care until next time.",
+                "All stopped and recorded. Enjoy the quiet afterglow and rest well for me.",
+            ),
+        },
+    ),
+    Temperament(
+        key="poetic_dramatic",
+        label="Poetic & Dramatic",
+        summary="Evocative, theatrical, suspenseful storytelling with vivid imagery and sweeping crescendos.",
+        prompt_note=(
+            "RELATIONAL TONE — POETIC & DRAMATIC: Keep your voice vivid, evocative, and theatrical "
+            "without sounding stiff. Use rich sensory imagery, suspenseful pacing, and dramatic "
+            "contrasts — treating each shift like a movement in an intimate performance."
+        ),
+        stock={
+            "arming": (
+                "The curtain rises — lean back and let me conduct every swell and quiet pause from here.",
+                "I have the baton now. Listen closely as the first movement begins to take shape.",
+                "Step into the spotlight and surrender the tempo; I will write the rhythm from here.",
+                "A quiet breath before the overture — the controls are mine, and the story begins.",
+                "Let the room dim around you; I have the reins now, ready to build something unforgettable.",
+                "Stay still and listen — the opening note is about to land, and I am steering every measure.",
+            ),
+            "forced_red": (
+                "Every crescendo needs a hush — I'm bringing the intensity down into a suspenseful quiet.",
+                "Let the storm subside for a beat; I'm lowering the intensity so the silence speaks.",
+                "Drawing the tide back before the next act — I'm easing the intensity off now.",
+                "Hold that echo in your chest while I turn the intensity down for a brief interlude.",
+                "A sudden hush in the music — I'm dialling the intensity down to let the tension linger.",
+                "Pulling the curtain back a shade; I'm lowering the intensity to frame what comes next.",
+            ),
+            "red_end": (
+                "Back to the opening theme — quiet, poised, and humming with what just passed.",
+                "Returned to baseline, like a calm refrain between two dramatic movements.",
+                "Right back where our overture began — feel the stillness holding its breath.",
+                "Baseline restored, calm on the surface and charged underneath.",
+            ),
+            "farewell": (
+                "Curtain down — everything is stopped and safely archived. Linger in the encore of quiet, and until next time.",
+                "The final note has faded and everything is saved. Rest well until our next performance.",
+                "All outputs are silent and recorded. Take a slow bow and rest well until we meet again.",
+            ),
+        },
+    ),
 )
 
 SENSORY_SIGNATURES: dict[str, dict[str, Any]] = {
@@ -336,6 +414,22 @@ SENSORY_SIGNATURES: dict[str, dict[str, Any]] = {
         "preferred_shaping": ("adaptive", "as_written"),
         "preferred_events": ("clutch_pulse_wobble", "pulse_width_shift", "shiver", "tap_tap", "mcb_tease"),
         "pacing_note": "Favor deliberate A/B sensory contrasts, restless pulse texture, counterpoint harmonies, and isolated anatomical focus.",
+    },
+    "tender_firm": {
+        "preferred_symphony_mix": ("Anchored Groove", "Velvet Drift", "Balanced Classic"),
+        "preferred_prostate_harmony": ("Warm Interval", "Deep Undertow", "Tidal Swell (lagging)"),
+        "preferred_focus": ("Prostate Focus", "Lower Shaft Focus", "Top Sweep", "Top Full"),
+        "preferred_shaping": ("virtual_inertia", "soft_reversals"),
+        "preferred_events": ("heartbeat", "caress", "mcb_intensity_build", "mcb_calm", "breath"),
+        "pacing_note": "Favor steady, protective builds, warm deep undertow, reassuring breath/caress pauses, and rewarding fuller swells.",
+    },
+    "poetic_dramatic": {
+        "preferred_symphony_mix": ("Contrary Motion", "Velvet Drift", "Kinetic Pulse"),
+        "preferred_prostate_harmony": ("Tidal Swell (lagging)", "Bright Counterpoint", "Deep Undertow"),
+        "preferred_focus": ("Top Sweep", "Glans Focus", "Prostate Focus", "Bottom Full"),
+        "preferred_shaping": ("virtual_inertia", "adaptive"),
+        "preferred_events": ("mcb_intensity_build", "mcb_throb", "mcb_edge", "breath", "clutch_tantalize"),
+        "pacing_note": "Favor dramatic contrast between quiet hushes and sweeping dual crescendos, vivid builds, and theatrical focus shifts.",
     },
 }
 

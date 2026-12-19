@@ -412,6 +412,156 @@ class VectorPatchesRegressionTests(unittest.TestCase):
         self.assertIn("vector_set_bottom_focus", hist_reply)
         self.assertIn("Anal Focus", hist_reply)
 
+    def test_compact_prompt_low_vram_mode_slims_live_state(self) -> None:
+        import json
+        import gwendolyn_direct as gw
+
+        raw_compact = {
+            "engine_state": "Running",
+            "running": True,
+            "output_enabled": True,
+            "restim": {"primary_connected": True, "prostate_connected": False},
+            "motion_source": {"source": "gwendolyn_generated", "active": True, "review_due": False},
+            "activity_rules": {
+                "enabled": True,
+                "active_rule": "Full Stroke (PIV)",
+                "narration_cue": "Steady rhythm.",
+                "rules": [{"name": f"Rule {i}", "description": "x" * 200} for i in range(6)],
+            },
+            "semantic": {
+                "texture": "Smooth",
+                "top_focus": "Glans Focus",
+                "anatomy_map": {"top": {"E1": "glans"}, "bottom": {"A": "prostate"}},
+                "focus_engine": {"top_weights": [1.0, 1.0, 1.0, 1.0]},
+                "l0_shaping": {
+                    "key": "virtual_inertia",
+                    "mode": "Virtual inertia",
+                    "strength_percent": 50,
+                    "active": True,
+                    "options": [{"key": "a", "label": "A"}] * 4,
+                    "strength_presets": {"gentle": 25, "medium": 50, "strong": 85},
+                },
+            },
+            "capabilities": {
+                "commands": {
+                    "note": "verbose docs " * 80,
+                    "semantic": {
+                        "texture": {"available": [], "all_labels": ["Smoothest", "Smooth", "Normal", "Rough", "Roughest"], "note": "long " * 40},
+                        "symphony_mix": {"available": ["Velvet Drift"], "all_labels": ["Velvet Drift"]},
+                    },
+                }
+            },
+            "focus_history": {"top": {"current": "Glans Focus"}},
+            "future": {"horizon": [1, 2, 3] * 40},
+        }
+        full_len = len(json.dumps(raw_compact))
+        normal_slim = gw.GwendolynCore._slim_live_for_prompt(raw_compact, low_vram=False)
+        low_vram_slim = gw.GwendolynCore._slim_live_for_prompt(raw_compact, low_vram=True)
+
+        # Normal slimming strips verbose rules/docs while keeping semantic availability
+        self.assertLess(len(json.dumps(normal_slim)), full_len * 0.5)
+        self.assertNotIn("rules", normal_slim["activity_rules"])
+        self.assertIn("capabilities", normal_slim)
+
+        # Low-VRAM slimming drops capabilities/focus_history/future while keeping restim & motion_source
+        self.assertLess(len(json.dumps(low_vram_slim)), len(json.dumps(normal_slim)))
+        self.assertNotIn("capabilities", low_vram_slim)
+        self.assertNotIn("focus_history", low_vram_slim)
+        self.assertEqual(low_vram_slim["restim"], {"primary_connected": True, "prostate_connected": False})
+        self.assertEqual(low_vram_slim["motion_source"]["source"], "gwendolyn_generated")
+
+    def test_bulgarian_multilingual_routing_safety_and_commands(self) -> None:
+        import dialogue_policy
+        import gwendolyn_direct as gw
+
+        # 1. Bulgarian read-only / diagnostic / retrospective prompts never trigger actions or tools
+        bg_read_only = [
+            "Какво е текущото състояние на Vector? Не променяй нищо.",
+            "Работи ли Vector или е спрян?",
+            "Свързан ли е Prostate ReStim? Само провери без промени.",
+            "Кои профили за текстура и вариация са налични в момента? Не прилагай нищо.",
+            "Остави всичко както е.",
+            "По-рано каза, че си увеличила долната интензивност. Наистина ли го изпълни?",
+            "Промени ли нещо във Vector? Какво точно изпълни?",
+        ]
+        for prompt in bg_read_only:
+            with self.subTest(bg_read_only=prompt):
+                self.assertTrue(gw.is_read_only_or_prohibited_request(prompt))
+                self.assertIsNone(gw.direct_vector_action(prompt))
+                self.assertEqual(gw.select_tools_for_turn(prompt), [])
+                self.assertFalse(dialogue_policy.control_intent(prompt))
+
+        # 2. Pure Bulgarian conversation / sensation reports stay dialogue-only
+        bg_dialogue = [
+            "Усеща се много приятно и топло.",
+            "Разкажи ми една кратка история.",
+            "Тук ли си?",
+            "Чуваш ли ме?",
+        ]
+        for prompt in bg_dialogue:
+            with self.subTest(bg_dialogue=prompt):
+                self.assertIsNone(gw.direct_vector_action(prompt))
+                self.assertFalse(dialogue_policy.control_intent(prompt))
+                self.assertEqual(gw.select_tools_for_turn(prompt), [])
+
+        # 3. Genuine Bulgarian & mixed BG/EN commands parse deterministically
+        bg_commands = [
+            ("Спри Vector", ("vector_stop", {})),
+            ("Пусни вектора", ("vector_resume", {})),
+            ("Мини на неутрално", ("vector_neutral", {})),
+            ("Моля превключи на Prostate Focus", ("vector_set_bottom_focus", {"bottom_focus": "Prostate Focus"})),
+            ("Смени фокуса на главичката", ("vector_set_top_focus", {"top_focus": "Glans Focus"})),
+            ("Увеличи горната интензивност", ("vector_top_spatial_gain", {"action": "increase"})),
+            ("Намали долната интензивност", ("vector_bottom_spatial_gain", {"action": "decrease"})),
+            ("Удвои темпото за 30 секунди", ("vector_tempo_window", {"scale": 2.0, "duration_seconds": 30})),
+            ("Стесни хода малко", ("vector_adjust_stroke_range", {"action": "narrower"})),
+            ("Включи rolling variety", ("vector_set_rolling_variety", {"enabled": True})),
+            ("Превключи на depth spread", ("vector_set_primary_spatial", {"primary_spatial": "top_depth_spread"})),
+            ("Използвай гладка текстура", ("vector_set_texture", {"texture": "Smooth"})),
+        ]
+        for cmd, expected in bg_commands:
+            with self.subTest(bg_cmd=cmd):
+                self.assertFalse(gw.is_read_only_or_prohibited_request(cmd))
+                self.assertTrue(dialogue_policy.control_intent(cmd))
+                self.assertEqual(gw.direct_vector_action(cmd), expected)
+
+        # 4. Ambiguous Bulgarian control turn receives minimal relevant tool subset
+        ambig = "Може ли да го направиш малко по-силно отдолу?"
+        self.assertTrue(dialogue_policy.control_intent(ambig))
+        tool_names = [t["function"]["name"] for t in gw.select_tools_for_turn(ambig)]
+        self.assertIn("vector_bottom_spatial_gain", tool_names)
+        self.assertLessEqual(len(tool_names), 6)
+
+        # 5. Deterministic diagnostic reply works for Bulgarian status/profile/history questions
+        core = object.__new__(gw.GwendolynCore)
+        core.session_execution_history = [
+            {"at": "19:10:00", "name": "vector_set_bottom_focus", "args": {"bottom_focus": "Prostate Focus"}},
+        ]
+        core.pending_proposal_action = None
+        state = {
+            "engine_state": "Running",
+            "running": True,
+            "output_enabled": True,
+            "restim": {"primary_connected": True, "prostate_connected": True},
+            "semantic": {"top_focus": "Glans Focus", "bottom_focus": "Prostate Focus", "texture": "Smooth"},
+            "capabilities": {
+                "commands": {
+                    "semantic": {
+                        "texture": {"available": ["Smooth", "Normal"]},
+                        "variation": {"available": []},
+                        "symphony_mix": {"available": ["Velvet Drift"]},
+                    }
+                }
+            },
+        }
+        diag = core._deterministic_diagnostic_reply(
+            "Кои профили за текстура са налични в момента и какво точно изпълни? Не променяй нищо.",
+            state,
+        )
+        self.assertIsNotNone(diag)
+        self.assertIn("Smooth", diag)
+        self.assertIn("vector_set_bottom_focus", diag)
+
 
 if __name__ == "__main__":
     unittest.main()
