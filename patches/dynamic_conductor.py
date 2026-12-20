@@ -573,6 +573,17 @@ def conduct(core,gw):
         result=core.execute_tool(tool_name,args)
         if result.get('noop'):return
         if not result.get('ok') or not core._verified_control(tool_name,args,result):return
+        # Keep state-arc intervention_count from climbing past target during autonomous conductor runs
+        try:
+            ic=int(getattr(core,'intervention_count',0) or 0)
+            it=int(getattr(core,'intervention_target',0) or 0)
+            if it>0 and ic>=it:
+                core.intervention_count=0
+                core.intervention_sequence_number=int(getattr(core,'intervention_sequence_number',1) or 1)+1
+                if hasattr(core,'_choose_intervention_target'):
+                    core.intervention_target=core._choose_intervention_target()
+        except Exception:
+            pass
         core.dynamic_recent_changes=(recent+[{'action':kind,'args':args,'reason':reason}])[-6:]
         core._variety_last_change_at=time.monotonic()
         core.vector_autonomous_decision_count+=1

@@ -41,6 +41,8 @@ from temperament import install as install_temperament
 install_temperament(gw, gw.log)
 from scenarios import install as install_scenarios, attach as attach_scenarios
 install_scenarios(gw, gw.log)
+from persona_presets import install as install_persona_presets, attach as attach_persona_presets
+install_persona_presets(gw, profile_path=gw.PROFILE_PATH, presets_dir=ROOT / 'persona_presets', log=gw.log)
 from persona_label import install as install_persona_label
 install_persona_label(gw, gw.log)
 # Turn reliability, strategy, persona, passages and the dynamic conductor.
@@ -102,6 +104,8 @@ from care_advisor import install as install_care
 install_care(gw, gw.log, lo=vector_band.LO, mode='vector')   # last
 from arc_memory import install as install_arc_memory
 install_arc_memory(gw, root=PATCHES, log=gw.log)
+from flight_recorder import install as install_flight_recorder, attach as attach_flight_recorder
+install_flight_recorder(gw, RUN, log=gw.log)
 
 # Outermost safety guard: read-only / diagnostic / prohibited-change prompts never trigger fast-path tools.
 _wrapped_direct_action = gw.direct_vector_action
@@ -167,11 +171,13 @@ def session_features_panel(application, save_config):
     attach_care(application, save_config, parent=tab)
     attach_persona(application, parent=tab)
     attach_scenarios(application, save_config, parent=tab)
+    attach_persona_presets(application, save_config, profile_path=gw.PROFILE_PATH, presets_dir=ROOT / 'persona_presets', parent=tab)
     attach_planning(application)
     attach_dynamic(application, save_config, parent=tab)
     from vector_still_game import attach as attach_still_game
     attach_still_game(application, save_config, parent=tab)
     attach_voice_games(application, save_config, parent=tab)
+    attach_flight_recorder(application, save_config, RUN, parent=tab)
 
 
 creative_entry.voice_panel = session_features_panel

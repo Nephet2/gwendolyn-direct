@@ -204,6 +204,50 @@ class TemperamentTests(unittest.TestCase):
         self.assertIsNotNone(comp_mercy)
         self.assertEqual(core.calls[-1][1]["event"], "mcb_calm")
 
+    def test_persona_presets_starters_snapshot_and_apply(self) -> None:
+        import json
+        import tempfile
+        import persona_presets as pp
+        import scenarios
+
+        # Every built-in temperament and scenario has a matching starter PersonaPreset
+        for t in temperament.TEMPERAMENTS:
+            match = pp.find_matching_preset(temperament_key=t.key)
+            self.assertIsNotNone(match, f"Missing persona preset for temperament {t.key}")
+        for sc in scenarios.BUILTIN_SCENARIOS:
+            match = pp.find_matching_preset(scenario_key=sc.key)
+            self.assertIsNotNone(match, f"Missing persona preset for scenario {sc.key}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prof_path = root / "director_profile.json"
+            pdir = root / "persona_presets"
+            prof_path.write_text(json.dumps({
+                "session_hardware": "Electrodes",
+                "baseline_top_focus": "Top Sweep",
+                "character_description": "Original custom character",
+                "roleplay_description": "Original custom roleplay",
+                "director_role": "Original director",
+                "conversation_style": "Original style",
+                "persistent_narrative_preferences": "Original prefs",
+                "session_brief": "Original brief",
+            }), encoding="utf-8")
+
+            snap = pp.snapshot_profile_as_preset(prof_path, pdir, key="my_custom", label="My Custom")
+            self.assertIsNotNone(snap)
+            assert snap is not None
+            self.assertEqual(snap.character_description, "Original custom character")
+
+            # Applying a starter overwrites the 6 narrative fields while preserving hardware & baseline
+            starter = pp.resolve_preset("clinical_curious", pdir)
+            self.assertIsNotNone(starter)
+            assert starter is not None
+            updated = pp.apply_preset_to_profile_file(starter, prof_path)
+            self.assertEqual(updated["session_hardware"], "Electrodes")
+            self.assertEqual(updated["baseline_top_focus"], "Top Sweep")
+            self.assertEqual(updated["active_persona_preset"], "clinical_curious")
+            self.assertIn("researcher", updated["character_description"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

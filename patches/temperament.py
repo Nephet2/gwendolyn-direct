@@ -61,6 +61,8 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
                 "Resting back at your usual level now — stay right here with me.",
                 "Right back to your baseline, warm and unhurried.",
                 "Back to where you began — let yourself breathe into the steadiness.",
+                "Letting everything settle gently into an easy, familiar hum again.",
+                "Easing you home to a softer, steadier feel — just stay close and breathe.",
             ),
             "farewell": (
                 "You're so welcome. Everything is already stopped and saved — rest well, and I'll be right here next time.",
@@ -108,6 +110,8 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
                 "Right back where you began — consider it an intermission.",
                 "Back to your familiar footing. Ready for round two whenever I am.",
                 "There you go — back at baseline, nice and tidy.",
+                "Clearing the board for a beat — let's see how long you stay innocent.",
+                "Taking a quick breath back on home turf before I stir things up again.",
             ),
             "farewell": (
                 "You're very welcome! Everything is already stopped and saved — rest up for next time.",
@@ -154,6 +158,8 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
                 "Back to your baseline now — poised and even.",
                 "Right back where we began. Notice the contrast.",
                 "Your usual footing again. Stay present with it.",
+                "Stepping back to a clean, measured centre before we build again.",
+                "Settling the rhythm back to even ground — hold your focus there.",
             ),
             "farewell": (
                 "You're very welcome. Everything is already stopped and saved — rest well, and until next time.",
@@ -200,6 +206,8 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
                 "There, back where you started. Stay still.",
                 "Baseline again. Wait for my next decision.",
                 "Back to your usual level. Do not relax.",
+                "Reset to neutral ground. Keep your breathing disciplined.",
+                "Holding you at baseline for a moment — stay ready.",
             ),
             "farewell": (
                 "Everything is already stopped and saved. You are dismissed until next time.",
@@ -239,6 +247,10 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
                 "Back to where we began — breathe into the steadiness and stay right here with me.",
                 "Returning gently to your baseline rhythm; let yourself float in it.",
                 "Back at your steady footing now, warm and unhurried.",
+                "Letting the tide smooth out into a calm, breathing lull.",
+                "Drifting back to still water — feel the quiet echo underneath.",
+                "Softening back into that slow, familiar current.",
+                "Resting on the calm surface for a breath before the next swell rises.",
             ),
             "farewell": (
                 "Everything is stopped and tucked away safely. Drift in the afterglow and rest well.",
@@ -278,6 +290,10 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
                 "Baseline restored — a clean control state before the next variable.",
                 "Right back to your starting reference. Let's see how long you stay settled.",
                 "Baseline again. Ready for the next observation whenever I choose.",
+                "Returning to the control setting — pay attention to the after-effect.",
+                "Clearing the slate back to steady reference for a moment.",
+                "Neutral footing restored — an interesting contrast to compare against.",
+                "Letting your baseline recalibrate before I introduce the next shift.",
             ),
             "farewell": (
                 "Everything is stopped and logged cleanly. Rest well until our next session.",
@@ -317,6 +333,10 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
                 "There you go, right back where we began. Keep your breathing smooth and calm.",
                 "Settled back at baseline. You're doing very well — wait for my next cue.",
                 "Back to your familiar rhythm now, warm and steady.",
+                "Good — letting everything soften back to even ground so you can catch your breath.",
+                "Home to a calm, steady pace for a moment — you handled that stretch well.",
+                "Easing back to your comfortable centre now; stay composed for me.",
+                "A steady breather back at baseline — stay attentive while you settle.",
             ),
             "farewell": (
                 "Well done today. Everything is stopped and saved — rest well, and I'll look after you again next time.",
@@ -356,6 +376,10 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
                 "Returned to baseline, like a calm refrain between two dramatic movements.",
                 "Right back where our overture began — feel the stillness holding its breath.",
                 "Baseline restored, calm on the surface and charged underneath.",
+                "A quiet interlude back on familiar ground before the next act begins.",
+                "Letting the tempo hush back to the opening motif for a few lingering bars.",
+                "Returning to the calm theme — notice how differently it resonates now.",
+                "A poised pause at centre stage while the echoes settle.",
             ),
             "farewell": (
                 "Curtain down — everything is stopped and safely archived. Linger in the encore of quiet, and until next time.",

@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.52.1-alpha1"
+APP_VERSION = "0.52.2-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -127,7 +127,7 @@ DEFAULT_PROFILE = {
     "baseline_bottom_focus": "Bottom Full",
     "baseline_texture": "Normal",
     "baseline_variation": "Normal",
-    "intervention_sequence": "2–4 changes",
+    "intervention_sequence": "6–8 changes",
     "session_hardware": "Electrodes",
     "top_electrode_name": "Top electrode",
     "top_electrode_map": "Describe the operator's top electrode layout here.",
@@ -3570,12 +3570,22 @@ This personality governs selection, pacing and interpretation—not Vector truth
             return {"error": str(e), "active": {}, "meaningful_alternatives": {}}
 
     def _choose_intervention_target(self) -> int:
-        mode = str(self.profile.get("intervention_sequence", "2–4 changes") or "2–4 changes")
+        mode = str(self.profile.get("intervention_sequence", "6–8 changes") or "6–8 changes").lower()
+        if "rare" in mode or "12+" in mode:
+            return self.narrative_rng.randint(12, 16)
+        if "8–12" in mode or "8-12" in mode:
+            return self.narrative_rng.randint(8, 12)
+        if "6–8" in mode or "6-8" in mode:
+            return self.narrative_rng.randint(6, 8)
+        if "4–6" in mode or "4-6" in mode:
+            return self.narrative_rng.randint(4, 6)
         if "2–3" in mode or "2-3" in mode:
             return self.narrative_rng.randint(2, 3)
         if "3–4" in mode or "3-4" in mode:
             return self.narrative_rng.randint(3, 4)
-        return self.narrative_rng.randint(2, 4)
+        if "2–4" in mode or "2-4" in mode:
+            return self.narrative_rng.randint(2, 4)
+        return self.narrative_rng.randint(6, 8)
 
     def _baseline_values(self) -> Dict[str, str]:
         return {
@@ -3851,6 +3861,13 @@ This personality governs selection, pacing and interpretation—not Vector truth
         if result.get("noop"):
             log(f"STATE ARC deterministic recovery resolved as no-op action={name} {args}")
             return None
+        try:
+            import temperament as _temp
+            line = _temp.pick_stock_line(self, "red_end")
+            if line:
+                return line
+        except Exception:
+            pass
         return self._grounded_confirmation()
 
     def _state_arc_context(self) -> str:
@@ -8685,8 +8702,8 @@ class App:
         bvv=tk.StringVar(value=profile.get("baseline_variation","Normal")); self.profile_vars["baseline_variation"]=bvv
         ttk.Combobox(form,textvariable=bvv,values=["Normal","Still","Subtle","Lively","Wild"],state="readonly",width=22).grid(row=row,column=1,sticky="w",pady=5); row+=1
         ttk.Label(form,text="Changes before recovery").grid(row=row,column=0,sticky="w",padx=(0,10),pady=5)
-        isv=tk.StringVar(value=profile.get("intervention_sequence","2–4 changes")); self.profile_vars["intervention_sequence"]=isv
-        ttk.Combobox(form,textvariable=isv,values=["2–3 changes","2–4 changes","3–4 changes"],state="readonly",width=22).grid(row=row,column=1,sticky="w",pady=5); row+=1
+        isv=tk.StringVar(value=profile.get("intervention_sequence","6–8 changes")); self.profile_vars["intervention_sequence"]=isv
+        ttk.Combobox(form,textvariable=isv,values=["2–4 changes","4–6 changes","6–8 changes","8–12 changes","Rare (12+ changes)"],state="readonly",width=22).grid(row=row,column=1,sticky="w",pady=5); row+=1
         ttk.Label(form,text="After this many meaningful excursions, Gwendolyn is biased toward restoring one lane or control toward baseline before beginning a new sequence. Top and Bottom can recover independently.",foreground="#666666",wraplength=690).grid(row=row,column=1,sticky="w",pady=(0,10)); row+=1
         ttk.Label(form,text="Speech pace").grid(row=row,column=0,sticky="w",padx=(0,10),pady=5)
         pv=tk.StringVar(value=profile.get("speech_pace","Deliberate")); self.profile_vars["speech_pace"]=pv
