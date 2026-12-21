@@ -163,6 +163,8 @@ def _features_tab(application):
 
 def session_features_panel(application, save_config):
     tab = _features_tab(application)
+    from easy_mode import attach as attach_easy_mode
+    attach_easy_mode(application, save_config, parent=tab)
     original_voice_panel(application, save_config, parent=tab)
     attach_strategy(application, save_config, parent=tab)
     from arc_memory import attach as attach_arc_memory
