@@ -72,6 +72,29 @@ class TTSAdapter:
             result.append(("f5", "F5 baseline"))
         return result
 
+    def list_remote_voices(self, key: Optional[str] = None, *, timeout: float = 2.0) -> list[str]:
+        """Query an OpenAI-compatible `/v1/audio/voices` endpoint (e.g. VoiceStudio on localhost:3900)."""
+        backend = self.backend(key)
+        voices_url = backend.url.rsplit("/speech", 1)[0] + "/voices" if "/speech" in backend.url else backend.url
+        try:
+            resp = self.session.get(voices_url, timeout=timeout)
+            resp.raise_for_status()
+            data = resp.json()
+            items = data.get("voices") if isinstance(data, dict) else data
+            if not isinstance(items, list):
+                return []
+            out = []
+            for item in items:
+                if isinstance(item, str):
+                    out.append(item)
+                elif isinstance(item, dict):
+                    name = item.get("id") or item.get("name") or item.get("voice")
+                    if name:
+                        out.append(str(name))
+            return out
+        except Exception:
+            return []
+
     def request(self, text: str, voice_id: str, chunk_index: int, *, timeout=(3, 120)):
         backend = self.backend()
         if not backend.enabled:

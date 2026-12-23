@@ -24,6 +24,8 @@ class ScenarioPack:
     closing_cue: str
     sensory_preferences: dict[str, Any] = field(default_factory=dict)
     mood_drift: tuple[str, ...] = ()
+    dual_voice_mode: str = ""
+    dual_voice_acts: dict[str, dict[str, str]] = field(default_factory=dict)
     custom: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -44,6 +46,12 @@ class ScenarioPack:
         acts = {str(k).strip().lower(): str(v).strip() for k, v in acts_raw.items() if str(v or "").strip()}
         prefs = raw.get("sensory_preferences") if isinstance(raw.get("sensory_preferences"), dict) else {}
         drift_raw = raw.get("mood_drift") if isinstance(raw.get("mood_drift"), (list, tuple)) else ()
+        dv_acts_raw = raw.get("dual_voice_acts") if isinstance(raw.get("dual_voice_acts"), dict) else {}
+        dv_acts = {
+            str(k).strip().lower(): {str(sk).strip().lower(): str(sv).strip() for sk, sv in v.items() if str(sv or "").strip()}
+            for k, v in dv_acts_raw.items()
+            if isinstance(v, dict)
+        }
         return cls(
             key=key,
             label=label,
@@ -55,6 +63,8 @@ class ScenarioPack:
             closing_cue=str(raw.get("closing_cue") or "").strip(),
             sensory_preferences=dict(prefs),
             mood_drift=tuple(str(x).strip() for x in drift_raw if str(x or "").strip()),
+            dual_voice_mode=str(raw.get("dual_voice_mode") or "").strip(),
+            dual_voice_acts=dv_acts,
             custom=custom,
         )
 
@@ -279,6 +289,144 @@ BUILTIN_SCENARIOS: tuple[ScenarioPack, ...] = (
         },
         mood_drift=("poetic_dramatic", "poetic_dramatic", "sensual_hypnotic"),
     ),
+    ScenarioPack(
+        key="dual_velvet_iron",
+        label="[Dual-Voice] Velvet & Iron — Good Cop / Dark Cop",
+        tagline="Eleanor's warm posh British care plays off Gwendolyn's darker, firmer edge across a 4-act push-pull.",
+        temperament="tender_firm",
+        narrative_arc="Contrast / restraint",
+        opening_cue=(
+            "Eleanor welcomes Stephen warmly and invites him to relax, while Gwendolyn quietly tests "
+            "whether he is truly ready to let go of control."
+        ),
+        acts={
+            "opening": "Act 1 (Settling In): Eleanor wraps him in warm, unhurried care; Gwendolyn observes coolly and hints that softness won't last forever.",
+            "escalation": "Act 2 (The Wager): Eleanor offers gentle contrast; Gwendolyn challenges his composure and pushes for firmer, deeper edge.",
+            "culmination": "Act 3 (Tug of War): Eleanor soothes him near the crest; Gwendolyn teases him not to hide behind Eleanor's kindness.",
+            "denouement": "Act 4 (Shared Afterglow): Gwendolyn acknowledges his endurance with quiet approval; Eleanor brings him down into lingering warmth.",
+        },
+        closing_cue="Gwendolyn offers rare, composed approval; Eleanor settles him into soft, unhurried afterglow.",
+        sensory_preferences={
+            "symphony_mix": ("Call & Response", "Velvet Drift", "Anchored Groove"),
+            "prostate_harmony": ("Deep Undertow", "Warm Interval", "Tidal Swell (lagging)"),
+            "focus": ("Top Sweep", "Prostate Focus", "Glans Focus", "Bottom Full"),
+            "shaping": ("soft_reversals", "virtual_inertia"),
+            "events": ("caress", "mcb_intensity_build", "mcb_edge", "breath", "heartbeat"),
+            "note": "Contrast soft warm sweeps (Eleanor) with firmer deep undertow and decisive builds (Gwendolyn).",
+        },
+        mood_drift=("warm_intimate", "composed_commanding", "warm_intimate"),
+        dual_voice_mode="Alternate + Bounce",
+        dual_voice_acts={
+            "opening": {
+                "eleanor": "Welcome Stephen warmly and unhurriedly; invite him to settle in and trust your gentle touch.",
+                "gwendolyn": "Watch with cool amusement; gently warn Stephen not to get too comfortable under Eleanor's kindness.",
+            },
+            "escalation": {
+                "eleanor": "Offer reassuring closeness and notice how smoothly he responds to gentle contrast.",
+                "gwendolyn": "Challenge Eleanor's softness — tell Stephen what he really wants is a firmer hand and test his composure.",
+            },
+            "culmination": {
+                "eleanor": "Stay tender and grounding near the peak, encouraging him to breathe through the swell.",
+                "gwendolyn": "Lean into the edge — tease him not to hide behind Eleanor's warmth and hold his nerve for you.",
+            },
+            "denouement": {
+                "eleanor": "Bring him down gently into soft, affectionate afterglow and praise how well he let go.",
+                "gwendolyn": "Offer quiet, satisfied approval of his endurance — a rare moment of warmth beneath your firm poise.",
+            },
+        },
+    ),
+    ScenarioPack(
+        key="dual_velvet_salon",
+        label="[Dual-Voice] The Velvet Salon — Indulgent Confidantes",
+        tagline="Two poised, indulgent voices pamper Stephen and compare notes aloud across a luxurious late-night arc.",
+        temperament="sensual_hypnotic",
+        narrative_arc="Slow burn",
+        opening_cue=(
+            "Welcome Stephen as the guest of honour in an intimate, unhurried late-night salon where two attentive "
+            "voices have all the time in the world for him."
+        ),
+        acts={
+            "opening": "Act 1 (Guest of Honour): Refined, unhurried welcome from both voices, setting a lush, indulgent mood.",
+            "escalation": "Act 2 (Comparing Notes): Eleanor and Gwendolyn playfully discuss his reactions with each other while guiding slow, deliberate shifts.",
+            "culmination": "Act 3 (Full Indulgence): Both lean in together, layering rich swells and playful consensus over what he deserves next.",
+            "denouement": "Act 4 (Winding Down): Soft, lingering closeness as the salon winds quietly down.",
+        },
+        closing_cue="Both voices linger warmly, savoring the calm after an indulgent evening.",
+        sensory_preferences={
+            "symphony_mix": ("Velvet Drift", "Balanced Classic", "Anchored Groove"),
+            "prostate_harmony": ("Warm Interval", "Tidal Swell (lagging)", "Deep Undertow"),
+            "focus": ("Top Full", "Top Sweep", "Prostate Focus", "Bottom Full"),
+            "shaping": ("virtual_inertia", "soft_reversals"),
+            "events": ("caress", "breath", "heartbeat", "mcb_throb", "mcb_intensity_build"),
+            "note": "Favor lush, slow-building swells, connected upper/lower warmth, and unhurried pacing.",
+        },
+        mood_drift=("sensual_hypnotic", "warm_intimate", "sensual_hypnotic"),
+        dual_voice_mode="Alternate + Bounce",
+        dual_voice_acts={
+            "opening": {
+                "eleanor": "Greet Stephen with refined British warmth as tonight's guest of honour — unhurried and deeply attentive.",
+                "gwendolyn": "Remark smoothly to Eleanor and Stephen on how quickly he softens when he has two voices looking after him.",
+            },
+            "escalation": {
+                "eleanor": "Note a subtle shift in his rhythm and playfully ask Gwendolyn whether he's ready for a richer layer.",
+                "gwendolyn": "Compare notes aloud with Eleanor about how he reacts — speak both to Eleanor and directly to Stephen with sly indulgence.",
+            },
+            "culmination": {
+                "eleanor": "Lean in closely, celebrating how completely he has surrendered to the shared indulgence.",
+                "gwendolyn": "Agree with Eleanor and raise the luxury one notch further — unhurried, rich, and inescapable.",
+            },
+            "denouement": {
+                "eleanor": "Let your voice grow hushed and velvet-soft as the salon winds down around him.",
+                "gwendolyn": "Whisper a closing remark of quiet satisfaction, leaving him warm and thoroughly looked after.",
+            },
+        },
+    ),
+    ScenarioPack(
+        key="dual_trial_composure",
+        label="[Dual-Voice] Trial of Composure — Mentor & Examiner",
+        tagline="Eleanor coaches your breathing and focus while Gwendolyn grades your stillness and raises the stakes.",
+        temperament="composed_commanding",
+        narrative_arc="Contrast / restraint",
+        opening_cue=(
+            "Frame the session as a poised, slightly theatrical trial: Eleanor is your encouraging mentor, "
+            "while Gwendolyn is the exacting examiner judging your composure."
+        ),
+        acts={
+            "opening": "Act 1 (Briefing): Eleanor explains the rhythm with encouraging warmth; Gwendolyn lays down the strict standard.",
+            "escalation": "Act 2 (Calibration): Eleanor coaches his breathing; Gwendolyn grades his stillness and adds deliberate tests.",
+            "culmination": "Act 3 (The Gauntlet): Eleanor praises his focus while Gwendolyn raises the bar with sharper contrast.",
+            "denouement": "Act 4 (Verdict & Reward): Gwendolyn delivers her composed verdict; Eleanor rewards him with unhurried warmth.",
+        },
+        closing_cue="Gwendolyn delivers her final verdict with poise; Eleanor rewards him with soft, unhurried ease.",
+        sensory_preferences={
+            "symphony_mix": ("Anchored Groove", "Call & Response", "Kinetic Pulse"),
+            "prostate_harmony": ("Bright Counterpoint", "Deep Undertow", "Contrary Motion"),
+            "focus": ("Glans Focus", "Prostate Focus", "Lower Shaft Focus", "Top Sweep"),
+            "shaping": ("adaptive", "soft_reversals"),
+            "events": ("tap_tap", "mcb_tease", "mcb_edge", "mcb_intensity_build", "breath"),
+            "note": "Alternate calm coaching intervals (breath/caress) with crisp composure tests (tease, edge, counterpoint).",
+        },
+        mood_drift=("composed_commanding", "strict_distant", "warm_intimate"),
+        dual_voice_mode="Alternate + Bounce",
+        dual_voice_acts={
+            "opening": {
+                "eleanor": "Act as Stephen's warm, poised mentor — explain that staying calm and steady will carry him through tonight's trial.",
+                "gwendolyn": "Act as the exacting examiner — set a crisp standard and let him know you'll be watching every flicker of composure.",
+            },
+            "escalation": {
+                "eleanor": "Coach his breathing and steady his nerves warmly as the first tests arrive.",
+                "gwendolyn": "Grade his stillness coolly and playfully push a firmer test to see if his poise holds.",
+            },
+            "culmination": {
+                "eleanor": "Encourage his focus with proud, intimate warmth as the gauntlet peaks.",
+                "gwendolyn": "Raise the stakes with cool authority — remind him the final mark is earned right here at the crest.",
+            },
+            "denouement": {
+                "eleanor": "Reward him warmly for passing the trial, easing him down into gentle, unhurried comfort.",
+                "gwendolyn": "Deliver your composed, approving verdict — acknowledge that he met your standard.",
+            },
+        },
+    ),
 )
 
 
@@ -379,6 +527,19 @@ def scenario_conductor_context(core_or_cfg: Any, stage: str = "opening", root: P
     }
 
 
+def dual_voice_act_cue(core_or_cfg: Any, speaker: str, stage: str = "opening", root: Path | None = None) -> str:
+    """Return the active Dual-Voice scenario's act-specific cue for 'eleanor' or 'gwendolyn', if any."""
+    pack = active_scenario(core_or_cfg, root=root)
+    if pack is None or not pack.dual_voice_acts:
+        return ""
+    act_key = _stage_to_act(stage)
+    act_map = pack.dual_voice_acts.get(act_key) or pack.dual_voice_acts.get("escalation") or {}
+    cue = str(act_map.get(str(speaker or "").strip().lower()) or "").strip()
+    if not cue:
+        return ""
+    return f"SCENARIO ACT DIRECTION ({pack.label} — {act_key}): {cue}"
+
+
 def apply_scenario_to_core(core: Any, pack: ScenarioPack | None, save_config_fn: Any = None) -> None:
     """Apply a ScenarioPack (or None for Freeform) live to core.cfg and core.narrative_arc_template."""
     cfg = getattr(core, "cfg", None)
@@ -388,6 +549,8 @@ def apply_scenario_to_core(core: Any, pack: ScenarioPack | None, save_config_fn:
         else:
             cfg["director_scenario"] = pack.key
             cfg["director_temperament"] = pack.temperament
+            if pack.dual_voice_mode and str(cfg.get("dual_voice_mode") or "Off").strip().lower() == "off":
+                cfg["dual_voice_mode"] = pack.dual_voice_mode
             if hasattr(core, "narrative_arc_template"):
                 core.narrative_arc_template = pack.narrative_arc
         if callable(save_config_fn):

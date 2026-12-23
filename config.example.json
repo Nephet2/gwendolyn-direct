@@ -20,7 +20,8 @@
   "tts_autostart": {
     "f5": false,
     "kokoro": false,
-    "chatterbox": false
+    "chatterbox": false,
+    "voicestudio": false
   },
   "tts_startup_wait_sec": 60,
   "tts_backends": {
@@ -50,6 +51,15 @@
       "sample_rate": 24000,
       "response_format": "wav",
       "enabled": false
+    },
+    "voicestudio": {
+      "label": "VoiceStudio (localhost:3900)",
+      "url": "http://127.0.0.1:3900/v1/audio/speech",
+      "model": "tts-1",
+      "voice": "default",
+      "sample_rate": 24000,
+      "response_format": "wav",
+      "enabled": true
     }
   },
   "stt_model": "base.en",

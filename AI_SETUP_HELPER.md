@@ -15,7 +15,7 @@ New to local LLMs, Vector 1A, or ReStim? Paste this file into **Claude, ChatGPT,
 2. In **Director Setup**:
    - Pick your local LLM backend (**LM Studio**, **Ollama**, or **llama.cpp**) and click **Detect model** → **Save LLM**.
    - On an **8 GB VRAM GPU**, check **Compact prompt / Low-VRAM mode**.
-   - Start with **Enable TTS voice output** unchecked (text-only) until chat + Vector control work cleanly, then enable **Kokoro 82M** or **Chatterbox** for voice.
+   - Start with **Enable TTS voice output** unchecked (text-only) until chat + Vector control work cleanly, then enable **Kokoro 82M**, **Chatterbox**, or **VoiceStudio (`voicestudio.sh`, `localhost:3900` — great for custom voice cloning & multilingual voices like Bulgarian)**.
 3. In **Session Features**:
    - Pick a **Scenario Pack** (or **Persona & Brief Preset** — also editable offline via `EDIT_PERSONA_PRESETS.bat` without starting your LLM).
    - Start chatting! Ask *"Is Vector running?"* first to verify read-only status before asking Gwendolyn to adjust feel or play a voice game.

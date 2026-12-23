@@ -41,6 +41,10 @@ from temperament import install as install_temperament
 install_temperament(gw, gw.log)
 from scenarios import install as install_scenarios, attach as attach_scenarios
 install_scenarios(gw, gw.log)
+from dual_voice import install as install_dual_voice, attach as attach_dual_voice
+install_dual_voice(gw, gw.log)
+from civet_modes import install as install_civet_modes
+install_civet_modes(gw, gw.log)
 from persona_presets import install as install_persona_presets, attach as attach_persona_presets
 install_persona_presets(gw, profile_path=gw.PROFILE_PATH, presets_dir=ROOT / 'persona_presets', log=gw.log)
 from persona_label import install as install_persona_label
@@ -166,6 +170,14 @@ def session_features_panel(application, save_config):
     from easy_mode import attach as attach_easy_mode
     attach_easy_mode(application, save_config, parent=tab)
     original_voice_panel(application, save_config, parent=tab)
+    from narration_density import attach as attach_narration_density
+    attach_narration_density(application, save_config, parent=tab)
+    attach_dual_voice(application, save_config, parent=tab)
+    try:
+        from vr_hud_bridge import start_bridge as _start_vr_hud_bridge
+        _start_vr_hud_bridge(application, save_config)
+    except Exception:
+        pass
     attach_strategy(application, save_config, parent=tab)
     from arc_memory import attach as attach_arc_memory
     attach_arc_memory(application, save_config, app_dir=ROOT, root=PATCHES, parent=tab)

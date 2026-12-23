@@ -23,6 +23,8 @@ AI_SETUP_GUIDE = (
 # Card titles kept visible in Easy Mode
 EASY_KEEP_TITLES = (
     "Quick Start & Easy Mode",
+    "Narration Density",
+    "Dual-Voice Counterpoint",
     "Scenario Packs",
     "Persona & Brief Presets",
     "Interactive Voice Games",

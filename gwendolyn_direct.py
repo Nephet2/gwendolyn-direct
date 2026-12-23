@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.52.3-alpha1"
+APP_VERSION = "0.52.4-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -164,7 +164,7 @@ DEFAULT_CONFIG = {
     "director_voice": "gwendolyn",
     "director_temperament": "composed_commanding",
     "director_personality_profile": True,
-    "tts_autostart": {"f5": False, "kokoro": False, "chatterbox": True},
+    "tts_autostart": {"f5": False, "kokoro": False, "chatterbox": True, "voicestudio": False},
     "tts_startup_wait_sec": 60,
     "tts_backends": {
         "f5": {
@@ -190,6 +190,15 @@ DEFAULT_CONFIG = {
             "url": "http://127.0.0.1:8771/v1/audio/speech",
             "model": "chatterbox-turbo",
             "voice": "voices/gwendolyn_reference.wav",
+            "sample_rate": 24000,
+            "response_format": "wav",
+            "enabled": True
+        },
+        "voicestudio": {
+            "label": "VoiceStudio (localhost:3900)",
+            "url": "http://127.0.0.1:3900/v1/audio/speech",
+            "model": "tts-1",
+            "voice": "default",
             "sample_rate": 24000,
             "response_format": "wav",
             "enabled": True
@@ -8768,6 +8777,15 @@ class App:
         tcb=ttk.Combobox(form,textvariable=tv,values=[label for _key,label in choices],state="readonly",width=28)
         tcb.grid(row=row,column=1,sticky="w",pady=5)
         tcb.bind("<<ComboboxSelected>>", lambda _event: self.save_tts_backend_from_ui()); row+=1
+        ttk.Label(form,text="VoiceStudio voice").grid(row=row,column=0,sticky="w",padx=(0,10),pady=4)
+        vs_row = ttk.Frame(form); vs_row.grid(row=row,column=1,sticky="ew",pady=4)
+        vs_cfg = (self.cfg.get("tts_backends") or {}).get("voicestudio") or {}
+        self.voicestudio_voice_var = tk.StringVar(value=str(vs_cfg.get("voice") or "default"))
+        self.voicestudio_voice_cb = ttk.Combobox(vs_row, textvariable=self.voicestudio_voice_var, values=[self.voicestudio_voice_var.get()], width=26)
+        self.voicestudio_voice_cb.pack(side="left")
+        self.voicestudio_voice_cb.bind("<<ComboboxSelected>>", lambda _e: self.save_voicestudio_voice_from_ui())
+        ttk.Button(vs_row, text="Detect voices", command=self.detect_voicestudio_voices_from_ui).pack(side="left", padx=(6, 4))
+        ttk.Button(vs_row, text="Save voice", command=self.save_voicestudio_voice_from_ui).pack(side="left"); row+=1
         ttk.Label(form,text="Selection applies immediately. Installed Kokoro and Chatterbox bridges auto-start with Gwendolyn.",foreground="#666666").grid(row=row,column=1,sticky="w",pady=(0,8)); row+=1
 
         ttk.Label(form,text="Director voice").grid(row=row,column=0,sticky="w",padx=(0,10),pady=5)
@@ -9165,6 +9183,35 @@ class App:
             "Compact prompt / Low-VRAM mode enabled (tighter live JSON and 8-message history window)."
             if enabled else "Compact prompt / Low-VRAM mode disabled (full context restored).",
         )
+
+    def save_voicestudio_voice_from_ui(self) -> None:
+        voice = self.voicestudio_voice_var.get().strip() or "default"
+        backends = self.cfg.setdefault("tts_backends", {})
+        vs = backends.setdefault("voicestudio", {
+            "label": "VoiceStudio (localhost:3900)",
+            "url": "http://127.0.0.1:3900/v1/audio/speech",
+            "model": "tts-1",
+            "voice": voice,
+            "sample_rate": 24000,
+            "response_format": "wav",
+            "enabled": True,
+        })
+        vs["voice"] = voice
+        save_config(self.cfg)
+        self.core.tts = TTSAdapter(self.cfg, self.core.session)
+        self.append("sys", f"VoiceStudio voice set to '{voice}'.")
+
+    def detect_voicestudio_voices_from_ui(self) -> None:
+        voices = []
+        if hasattr(self.core.tts, "list_remote_voices"):
+            voices = self.core.tts.list_remote_voices("voicestudio")
+        if not voices:
+            self.append("sys", "Could not detect VoiceStudio voices on http://127.0.0.1:3900/v1/audio/voices (make sure VoiceStudio is running, or type a voice ID manually).")
+            return
+        self.voicestudio_voice_cb.configure(values=voices)
+        if self.voicestudio_voice_var.get().strip() not in voices:
+            self.voicestudio_voice_var.set(voices[0])
+        self.append("sys", f"Detected {len(voices)} VoiceStudio voice(s): {', '.join(voices[:8])}" + ("…" if len(voices) > 8 else ""))
 
     def save_tts_backend_from_ui(self) -> None:
         label = self.tts_backend_var.get().strip()
