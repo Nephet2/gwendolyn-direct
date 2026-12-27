@@ -43,6 +43,8 @@ from scenarios import install as install_scenarios, attach as attach_scenarios
 install_scenarios(gw, gw.log)
 from dual_voice import install as install_dual_voice, attach as attach_dual_voice
 install_dual_voice(gw, gw.log)
+from authors_note import install as install_authors_note, attach as attach_authors_note
+install_authors_note(gw, root=PATCHES, log=gw.log)
 from civet_modes import install as install_civet_modes
 install_civet_modes(gw, gw.log)
 from persona_presets import install as install_persona_presets, attach as attach_persona_presets
@@ -173,6 +175,7 @@ def session_features_panel(application, save_config):
     from narration_density import attach as attach_narration_density
     attach_narration_density(application, save_config, parent=tab)
     attach_dual_voice(application, save_config, parent=tab)
+    attach_authors_note(application, save_config, root=PATCHES, parent=tab)
     try:
         from vr_hud_bridge import start_bridge as _start_vr_hud_bridge
         _start_vr_hud_bridge(application, save_config)

@@ -104,6 +104,8 @@ def attach(app: Any, save_config: Any, parent: Any = None) -> None:
     level_var = tk.StringVar(master=app.root, value=initial)
     combo = ttk.Combobox(row, textvariable=level_var, values=PRESET_ORDER, state="readonly", width=14)
     combo.pack(side="left", padx=(0, 10))
+    live_badge = tk.StringVar(master=app.root, value=f"Live ✓ ({initial} — applies immediately)")
+    ttk.Label(row, textvariable=live_badge, foreground="#0f766e").pack(side="left")
 
     summary_var = tk.StringVar(master=app.root, value=DENSITY_PRESETS[initial]["summary"])
     ttk.Label(box, textvariable=summary_var, foreground="#475569", wraplength=720).pack(anchor="w", pady=(4, 0))
@@ -126,6 +128,7 @@ def attach(app: Any, save_config: Any, parent: Any = None) -> None:
             except Exception:
                 pass
         summary_var.set(DENSITY_PRESETS[chosen]["summary"])
+        live_badge.set(f"Live ✓ ({chosen} — active now)")
         if save and callable(save_config):
             try:
                 save_config(app.cfg)

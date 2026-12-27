@@ -25,6 +25,7 @@ EASY_KEEP_TITLES = (
     "Quick Start & Easy Mode",
     "Narration Density",
     "Dual-Voice Counterpoint",
+    "Author's Note",
     "Scenario Packs",
     "Persona & Brief Presets",
     "Interactive Voice Games",

@@ -26,16 +26,15 @@ What's new since v0.46: [RELEASE_NOTES_v0.50.md](RELEASE_NOTES_v0.50.md).
 
 ## Setup
 
-New to the full stack? Start with the [Step-by-Step Setup Guide](SETUP_GUIDE.md) (MultiFunPlayer → Primary & Prostate ReStim → Vector 1A → Gwendolyn Direct).
+New to the full stack? Start with the [Step-by-Step Setup Guide](SETUP_GUIDE.md) (MultiFunPlayer → Primary & Prostate ReStim → Vector 1A → Gwendolyn Direct) and the [Gwendolyn Studio Guide & AI Setup Notes](GWENDOLYN_STUDIO_GUIDE.md).
 
 1. Download or clone this repository into a normal writable folder.
 2. Run `SETUP_GWENDOLYN.bat`. It creates `.venv` and your local copies of the four `*.example.json` files.
 3. **Model:** follow [docs/MODEL_SERVER_SETUP.md](docs/MODEL_SERVER_SETUP.md) to get llama.cpp and Gemma 4 12B StyleTune (Q4_K_M), then run `START_MODEL.bat`.
 4. **Voice (optional):** run `SETUP_KOKORO.bat` once, then `START_KOKORO.bat`. See [docs/VOICE_SETUP.md](docs/VOICE_SETUP.md).
 5. **Vector:** set it up as described in [docs/VECTOR_SETUP.md](docs/VECTOR_SETUP.md): Director API on, effects allowed if you want them.
-6. **Make her yours:** edit `director_profile.json` (see below).
-7. Run `CHECK_SETUP.bat`. It runs read-only checks only.
-8. Run `START_GWENDOLYN_VECTOR.bat`, or `START_GWENDOLYN_VECTOR_CONSOLE.bat` to keep a console window open for troubleshooting.
+6. **Configure & Launch with Gwendolyn Studio:** double-click **`GWENDOLYN_STUDIO.bat`** (zero VRAM required) to cast personas/voices, pick or write a scenario arc, set POV/Twists/Session Features, and launch — or use `CHECK_SETUP.bat` and `START_GWENDOLYN_VECTOR_CONSOLE.bat` directly.
+   - *Need help setting up?* Click **`Copy AI Setup Prompt`** in Gwendolyn Studio (or share [GWENDOLYN_STUDIO_GUIDE.md](GWENDOLYN_STUDIO_GUIDE.md) with ChatGPT/Claude/Gemini) for guided troubleshooting.
 
 ## Make her yours
 

@@ -69,26 +69,33 @@ def _slug(text: str) -> str:
 
 
 class ScenarioEditorApp:
-    def __init__(self) -> None:
-        self.root = tk.Tk()
-        self.root.title("Gwendolyn Scenario & Narrative Arc Editor (Offline)")
-        self.root.geometry("1040x760")
-        self.root.configure(bg="#0f172a")
+    def __init__(self, parent: tk.Misc | None = None, on_change=None, on_use_for_launch=None) -> None:
+        self.on_change = on_change
+        self.on_use_for_launch = on_use_for_launch
+        self._embedded = parent is not None
+        if parent is None:
+            self.root = tk.Tk()
+            self.root.title("Gwendolyn Scenario & Narrative Arc Editor (Offline)")
+            self.root.geometry("1040x760")
+            self.root.configure(bg="#0f172a")
+            self.container: tk.Misc = self.root
+            style = ttk.Style(self.root)
+            style.theme_use("clam")
+            style.configure("TFrame", background="#0f172a")
+            style.configure("Card.TFrame", background="#1e293b")
+            style.configure("TLabel", background="#0f172a", foreground="#f1f5f9", font=("Segoe UI", 10))
+            style.configure("Card.TLabel", background="#1e293b", foreground="#e2e8f0", font=("Segoe UI", 9, "bold"))
+            style.configure("Head.TLabel", background="#0f172a", foreground="#38bdf8", font=("Segoe UI", 14, "bold"))
+        else:
+            self.root = parent.winfo_toplevel()
+            self.container = parent
 
         self.packs: list[sc.ScenarioPack] = []
         self.current: sc.ScenarioPack | None = None
 
-        style = ttk.Style(self.root)
-        style.theme_use("clam")
-        style.configure("TFrame", background="#0f172a")
-        style.configure("Card.TFrame", background="#1e293b")
-        style.configure("TLabel", background="#0f172a", foreground="#f1f5f9", font=("Segoe UI", 10))
-        style.configure("Card.TLabel", background="#1e293b", foreground="#e2e8f0", font=("Segoe UI", 9, "bold"))
-        style.configure("Head.TLabel", background="#0f172a", foreground="#38bdf8", font=("Segoe UI", 14, "bold"))
-
-        top = ttk.Frame(self.root, padding=(12, 10))
+        top = ttk.Frame(self.container, padding=(12, 8))
         top.pack(fill="x")
-        ttk.Label(top, text="Offline Scenario & Dual-Voice Narrative Arc Editor", style="Head.TLabel").pack(side="left")
+        ttk.Label(top, text="Scenario & Dual-Voice Narrative Arcs", style="Head.TLabel").pack(side="left")
         tk.Button(top, text="Copy AI Arc Prompt", bg="#4f46e5", fg="white", font=("Segoe UI", 9, "bold"),
                   relief="flat", padx=10, pady=5, command=self.copy_ai_prompt).pack(side="right", padx=(6, 0))
         tk.Button(top, text="Export .json", bg="#334155", fg="white", font=("Segoe UI", 9),
@@ -96,7 +103,7 @@ class ScenarioEditorApp:
         tk.Button(top, text="Import .json", bg="#334155", fg="white", font=("Segoe UI", 9),
                   relief="flat", padx=10, pady=5, command=self.import_json).pack(side="right")
 
-        body = ttk.Frame(self.root, padding=(12, 0, 12, 12))
+        body = ttk.Frame(self.container, padding=(12, 0, 12, 12))
         body.pack(fill="both", expand=True)
 
         # Left list
@@ -152,19 +159,37 @@ class ScenarioEditorApp:
             self.vars[k] = v
             ttk.Combobox(f, textvariable=v, values=vals, state="readonly").pack(fill="x", pady=(2, 0))
 
-        self._add_text("opening_cue", "Opening Motif / Promise", height=2)
-        self._add_text("act_opening", "Act 1 — Opening Beat", height=2)
-        self._add_text("act_escalation", "Act 2 — Escalation Beat", height=2)
-        self._add_text("act_culmination", "Act 3 — Culmination Beat", height=2)
-        self._add_text("act_denouement", "Act 4 — Denouement / Afterglow", height=2)
-        self._add_text("closing_cue", "Closing Motif", height=2)
+        self._add_text("opening_cue", "Scenario Premise / Opening Motif", height=3)
 
-        ttk.Label(self.form, text="Optional Dual-Voice Per-Act Directions (Eleanor vs Gwendolyn)",
+        self.simple_mode_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            self.form,
+            text="Simple Scenario only — leave Acts 1–4 blank and let the cast improvise the arc",
+            variable=self.simple_mode_var,
+            bg="#1e293b",
+            fg="#38bdf8",
+            selectcolor="#0f172a",
+            activebackground="#1e293b",
+            activeforeground="#38bdf8",
+            font=("Segoe UI", 9, "bold"),
+            command=self._toggle_acts_visibility,
+        ).pack(anchor="w", pady=(6, 4))
+
+        self.acts_container = ttk.Frame(self.form, style="Card.TFrame")
+        self.acts_container.pack(fill="x")
+
+        self._add_text("act_opening", "Act 1 — Opening Beat", height=2, parent=self.acts_container)
+        self._add_text("act_escalation", "Act 2 — Escalation Beat", height=2, parent=self.acts_container)
+        self._add_text("act_culmination", "Act 3 — Culmination Beat", height=2, parent=self.acts_container)
+        self._add_text("act_denouement", "Act 4 — Denouement / Afterglow", height=2, parent=self.acts_container)
+        self._add_text("closing_cue", "Closing Motif", height=2, parent=self.acts_container)
+
+        ttk.Label(self.acts_container, text="Optional Dual-Voice Per-Act Directions (Protagonist 1 vs Protagonist 2)",
                   background="#1e293b", foreground="#38bdf8", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 4))
         for act_key, act_title in (("opening", "Act 1"), ("escalation", "Act 2"), ("culmination", "Act 3"), ("denouement", "Act 4")):
-            pair = ttk.Frame(self.form, style="Card.TFrame")
+            pair = ttk.Frame(self.acts_container, style="Card.TFrame")
             pair.pack(fill="x", pady=(2, 6))
-            for idx, (sp, sp_lbl) in enumerate((("eleanor", f"{act_title} — Eleanor"), ("gwendolyn", f"{act_title} — Gwendolyn"))):
+            for idx, (sp, sp_lbl) in enumerate((("eleanor", f"{act_title} — Protagonist 1"), ("gwendolyn", f"{act_title} — Protagonist 2"))):
                 col = ttk.Frame(pair, style="Card.TFrame")
                 col.pack(side="left", fill="x", expand=True, padx=(0 if idx == 0 else 8, 0))
                 ttk.Label(col, text=sp_lbl, style="Card.TLabel").pack(anchor="w")
@@ -173,10 +198,15 @@ class ScenarioEditorApp:
                 t.pack(fill="x", pady=(2, 0))
                 self.texts[f"dv_{act_key}_{sp}"] = t
 
-        save_row = ttk.Frame(self.form, style="Card.TFrame")
+        self._save_row = ttk.Frame(self.form, style="Card.TFrame")
+        save_row = self._save_row
         save_row.pack(fill="x", pady=(10, 4))
         tk.Button(save_row, text="Save Custom Scenario Pack", bg="#0d9488", fg="white",
-                  font=("Segoe UI", 11, "bold"), relief="flat", padx=16, pady=8, command=self.save_current).pack(side="left")
+                  font=("Segoe UI", 10, "bold"), relief="flat", padx=14, pady=7, command=self.save_current).pack(side="left")
+        if callable(self.on_use_for_launch):
+            tk.Button(save_row, text="Select for Launch →", bg="#0284c7", fg="white",
+                      font=("Segoe UI", 10, "bold"), relief="flat", padx=14, pady=7,
+                      command=self._select_for_launch).pack(side="left", padx=(8, 0))
         self.status_var = tk.StringVar(value="")
         ttk.Label(save_row, textvariable=self.status_var, background="#1e293b", foreground="#34d399").pack(side="left", padx=12)
 
@@ -193,9 +223,16 @@ class ScenarioEditorApp:
                      font=("Segoe UI", 10), relief="flat")
         e.pack(fill="x", pady=(2, 4), ipady=4)
 
-    def _add_text(self, key: str, label: str, height: int = 2) -> None:
-        ttk.Label(self.form, text=label, style="Card.TLabel").pack(anchor="w", pady=(4, 0))
-        t = tk.Text(self.form, height=height, bg="#0f172a", fg="#f1f5f9", insertbackground="white",
+    def _toggle_acts_visibility(self) -> None:
+        if self.simple_mode_var.get():
+            self.acts_container.pack_forget()
+        else:
+            self.acts_container.pack(fill="x", before=self._save_row)
+
+    def _add_text(self, key: str, label: str, height: int = 2, parent: tk.Misc | None = None) -> None:
+        host = parent if parent is not None else self.form
+        ttk.Label(host, text=label, style="Card.TLabel").pack(anchor="w", pady=(4, 0))
+        t = tk.Text(host, height=height, bg="#0f172a", fg="#f1f5f9", insertbackground="white",
                     font=("Segoe UI", 9), relief="flat", wrap="word", padx=6, pady=4)
         t.pack(fill="x", pady=(2, 4))
         self.texts[key] = t
@@ -220,6 +257,16 @@ class ScenarioEditorApp:
         if self.packs:
             self.listbox.selection_set(sel_idx)
             self.load_pack(self.packs[sel_idx])
+        if callable(self.on_change):
+            try:
+                self.on_change()
+            except Exception:
+                pass
+
+    def _select_for_launch(self) -> None:
+        if callable(self.on_use_for_launch) and self.current:
+            self.on_use_for_launch(self.current.key, self.current.label)
+            self.status_var.set(f"Selected '{self.current.label}' for Launch!")
 
     def on_select(self, _e=None) -> None:
         sel = self.listbox.curselection()
@@ -242,7 +289,15 @@ class ScenarioEditorApp:
             dv = (pack.dual_voice_acts or {}).get(act) or {}
             self._set_text(f"dv_{act}_eleanor", dv.get("eleanor", ""))
             self._set_text(f"dv_{act}_gwendolyn", dv.get("gwendolyn", ""))
+        has_any_act = any(bool((pack.acts or {}).get(a, "").strip()) for a in ("opening", "escalation", "culmination", "denouement"))
+        self.simple_mode_var.set(not has_any_act and bool(pack.custom))
+        self._toggle_acts_visibility()
         self.status_var.set("Built-in pack (saving writes a custom override)" if not pack.custom else "Custom pack")
+        if callable(self.on_change):
+            try:
+                self.on_change()
+            except Exception:
+                pass
 
     def new_arc(self) -> None:
         blank = sc.ScenarioPack(
@@ -288,13 +343,19 @@ class ScenarioEditorApp:
         label = self.vars["label"].get().strip()
         if not label:
             raise ValueError("Title cannot be empty")
-        acts = {a: self._get_text(f"act_{a}") for a in ("opening", "escalation", "culmination", "denouement")}
-        dv_acts = {}
-        for a in ("opening", "escalation", "culmination", "denouement"):
-            e = self._get_text(f"dv_{a}_eleanor")
-            g = self._get_text(f"dv_{a}_gwendolyn")
-            if e or g:
-                dv_acts[a] = {k: v for k, v in (("eleanor", e), ("gwendolyn", g)) if v}
+        if self.simple_mode_var.get():
+            acts = {a: "" for a in ("opening", "escalation", "culmination", "denouement")}
+            dv_acts = {}
+            closing = ""
+        else:
+            acts = {a: self._get_text(f"act_{a}") for a in ("opening", "escalation", "culmination", "denouement")}
+            dv_acts = {}
+            for a in ("opening", "escalation", "culmination", "denouement"):
+                e = self._get_text(f"dv_{a}_eleanor")
+                g = self._get_text(f"dv_{a}_gwendolyn")
+                if e or g:
+                    dv_acts[a] = {k: v for k, v in (("eleanor", e), ("gwendolyn", g)) if v}
+            closing = self._get_text("closing_cue")
         prefs = dict(self.current.sensory_preferences) if self.current else {}
         drift = tuple(self.current.mood_drift) if self.current else ()
         return sc.ScenarioPack(
@@ -305,7 +366,7 @@ class ScenarioEditorApp:
             narrative_arc=self.vars["narrative_arc"].get(),
             opening_cue=self._get_text("opening_cue"),
             acts=acts,
-            closing_cue=self._get_text("closing_cue"),
+            closing_cue=closing,
             sensory_preferences=prefs,
             mood_drift=drift,
             dual_voice_mode=self.vars["dual_voice_mode"].get(),

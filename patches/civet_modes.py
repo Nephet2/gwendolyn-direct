@@ -1,4 +1,4 @@
-"""Gwendolyn semantic Civet biofeedback modes + Adaptive Auto-Mode transition narration.
+"""Gwendolyn semantic Civet biofeedback modes + selective, context-aware narration.
 
 Supports Vector 1A's 4 Civet volume curve presets (with automatic CivLOW re-anchor):
   - escalate   : both Primary & Prostate rise (90% -> 100%) on clench
@@ -6,11 +6,14 @@ Supports Vector 1A's 4 Civet volume curve presets (with automatic CivLOW re-anch
   - deescalate : both gently decay (90% -> 80%) on clench
   - denial     : Primary decays (100% -> 40%) while Prostate rises (75% -> 98%)
 
-1. Matches spoken requests even with Whisper STT spellings (civet/civit/civic/sivet/sevit).
-2. Supports switching modes, toggling Auto Civet 20s Mode, and toggling Denial vs Escalate Arc.
-3. Injects grounded execution confirmation into Gemma's prompt so she acknowledges changes.
-4. Watches Vector's `last_auto_transition` and narrates Adaptive Civet Auto-Mode shifts
-   as well as sustained clenches.
+Design goals:
+- Selective commenting: Civet's 20 s state machine can cycle quietly in the
+  background; Gwendolyn/Eleanor only speak unprompted on meaningful shifts
+  (entering Denial, hitting CivHIGH, releasing back to Escalate, or a clear
+  sustained clench) with an 85 s cooldown so they never parrot every 20 s.
+- Real understanding + anti-repetition: passes the recent conversation context
+  and the last few Civet remarks already spoken, explaining *what physically
+  happened* so the model generates fresh, original reactions rather than stock lines.
 """
 from __future__ import annotations
 
@@ -32,22 +35,22 @@ MODE_ALIASES = {
     "deny": "denial",
 }
 
-MODE_CUES = {
+# Physical/sensory explanations (NOT stock dialogue lines to copy!)
+# IMPORTANT: Pelvic contractions/clenches are INVOLUNTARY bodily reflexes, never deliberate "attempts".
+MODE_PHYSICS = {
     "escalate": (
-        "Civet biofeedback is in ESCALATE mode (both Primary and Prostate rise 90%→100% on clench). "
-        "Acknowledge how leaning in or clenching rewards him and builds intensity together."
+        "both front and deeper channels are wired to reward any involuntary twitch or contraction from his body "
+        "by building intensity together"
     ),
     "neutral": (
-        "Civet biofeedback is in NEUTRAL mode (steady 90% baseline). "
-        "Note his clench calmly without claiming volume changed."
+        "both channels are holding a steady baseline while the sensor quietly watches his body's automatic reflexes"
     ),
     "deescalate": (
-        "Civet biofeedback is in DE-ESCALATE mode (both Primary and Prostate ease 90%→80% on clench). "
-        "Soothe and ground him as clenching softens the sensation."
+        "both channels are wired to soften gently whenever his body tenses involuntarily, giving him a moment to breathe and settle"
     ),
     "denial": (
-        "Civet biofeedback is in DENIAL mode (clenching pulls Primary down 100%→40% while driving Prostate up 75%→98%). "
-        "Tease him about how every clench pulls the front away while deepening the prostate — deliciously ineffectual clenches."
+        "the denial circuit is armed: whenever his body tenses or contracts involuntarily, the circuit automatically "
+        "pulls the front channel back while leaning into the deeper prostate channel — catching his reflexes out just as you designed it"
     ),
 }
 
@@ -62,13 +65,15 @@ AUTO_ON_RE = re.compile(rf"\b(?:enable|turn on|start|activate)\b[^.!?]{{0,25}}\b
 AUTO_OFF_RE = re.compile(rf"\b(?:disable|turn off|stop)\b[^.!?]{{0,25}}\bauto\b[^.!?]{{0,20}}\b{_CIVET_WORD}\b", re.I)
 
 _LOCK = threading.RLock()
-_STATE = {
+_STATE: dict[str, Any] = {
     "last_narrated_at": 0.0,
     "last_transition_at": None,
     "last_poll_at": 0.0,
     "inflight": False,
+    "recent_remarks": [],
 }
-CLENCH_COOLDOWN_SECONDS = 45.0
+TRANSITION_COOLDOWN_SECONDS = 85.0
+CLENCH_COOLDOWN_SECONDS = 90.0
 
 
 def canonical_mode(raw: str) -> str | None:
@@ -146,9 +151,36 @@ def _live_civet_info(core: Any, *, fetch_fresh: bool = False) -> dict[str, Any]:
         "denial_arc": bool(pc.get("auto_civet_denial_arc", True)),
         "trend_20s": str(pc.get("trend_20s") or "stable"),
         "last_transition": pc.get("last_auto_transition"),
-        "cue": str(pc.get("civet_mode_cue") or ""),
         "drive": drive,
     }
+
+
+def _recent_dialogue_snippet(core: Any, limit: int = 4) -> str:
+    hist = list(getattr(core, "history", None) or [])
+    lines = []
+    for m in hist[-limit:]:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        txt = str(m.get("content") or "").strip()
+        if role in ("user", "assistant") and txt:
+            who = "Stephen" if role == "user" else "Recent voice"
+            lines.append(f"- {who}: {txt[:180]}")
+    return "\n".join(lines)
+
+
+def _is_notable_transition(trans: dict[str, Any]) -> bool:
+    """Only comment on meaningful shifts, not every routine 20 s micro-step."""
+    frm = str(trans.get("from") or "").lower()
+    to = str(trans.get("to") or "").lower()
+    reason = str(trans.get("reason") or "").lower()
+    if to == "denial" or "civhigh" in reason:
+        return True
+    if frm == "denial" and to in ("neutral", "escalate"):
+        return True
+    if to == "escalate" and frm != "escalate":
+        return True
+    return False
 
 
 def _speak_reaction(core: Any, orig_chat: Any, gw: Any, log: Any, prompt: str, tag: str) -> None:
@@ -156,13 +188,30 @@ def _speak_reaction(core: Any, orig_chat: Any, gw: Any, log: Any, prompt: str, t
         try:
             if getattr(core, "current_state", "READY") != "READY":
                 return
+            recent_ctx = _recent_dialogue_snippet(core, limit=4)
+            with _LOCK:
+                avoid = list(_STATE["recent_remarks"][-4:])
+            avoid_block = ""
+            if avoid:
+                avoid_block = "\nAlready said recently (DO NOT reuse their phrasing or metaphors):\n" + "\n".join(f"- {x}" for x in avoid)
+            ctx_block = f"\nRecent conversation:\n{recent_ctx}" if recent_ctx else ""
             msgs = [
-                {"role": "system", "content": prompt},
-                {"role": "user", "content": "Give one short, natural spoken reaction now."},
+                {"role": "system", "content": prompt + ctx_block + avoid_block},
+                {"role": "user", "content": "Speak 1 fresh, original sentence in character reacting to what his body is doing right now."},
             ]
             line = str(orig_chat(core, msgs, None, phase="vector-narration") or "").strip().strip('"')
             if not line or len(line) < 10:
                 return
+            with _LOCK:
+                _STATE["recent_remarks"].append(line[:140])
+                if len(_STATE["recent_remarks"]) > 8:
+                    _STATE["recent_remarks"] = _STATE["recent_remarks"][-8:]
+            try:
+                core.history.append({"role": "assistant", "content": line})
+                if hasattr(core, "trim_history"):
+                    core.trim_history()
+            except Exception:
+                pass
             try:
                 core.emit("assistant", line)
             except Exception:
@@ -190,54 +239,61 @@ def _check_civet_events(core: Any, orig_chat: Any, gw: Any, log: Any) -> None:
     if not info.get("fresh") or not info.get("armed"):
         return
 
-    # 1. Adaptive Auto-Mode transition narration (highest priority)
+    # 1. Selective Adaptive Auto-Mode transition narration (85 s cooldown, notable shifts only)
     trans = info.get("last_transition")
     if isinstance(trans, dict) and trans.get("at") is not None:
         t_at = trans.get("at")
         with _LOCK:
-            is_new = (_STATE["last_transition_at"] is not None and t_at != _STATE["last_transition_at"])
             if _STATE["last_transition_at"] is None:
                 _STATE["last_transition_at"] = t_at
                 is_new = False
-            if is_new and not _STATE["inflight"]:
+            elif t_at != _STATE["last_transition_at"]:
                 _STATE["last_transition_at"] = t_at
-                _STATE["inflight"] = True
-                _STATE["last_narrated_at"] = now
+                cooldown_ok = (now - _STATE["last_narrated_at"]) >= TRANSITION_COOLDOWN_SECONDS
+                is_new = _is_notable_transition(trans) and cooldown_ok and not _STATE["inflight"]
+                if is_new:
+                    _STATE["inflight"] = True
+                    _STATE["last_narrated_at"] = now
             else:
                 is_new = False
         if is_new:
             to_mode = str(trans.get("to") or "neutral")
-            reason = str(trans.get("reason") or "pressure shift")
-            cue = MODE_CUES.get(to_mode, "")
+            frm_mode = str(trans.get("from") or "")
+            reason = str(trans.get("reason") or "his tension shifted")
+            physics = MODE_PHYSICS.get(to_mode, "")
             prompt = (
-                f"CIVET ADAPTIVE TRANSITION: The biofeedback rules just shifted from {trans.get('from')} "
-                f"to {to_mode.upper()} ({reason}). {cue} "
-                "React in 1 short, intimate spoken sentence acknowledging the shift. "
-                "Do not mention numbers, percentages, kPa, or technical names."
+                f"BODY-FEEDBACK UNDERSTANDING: His body's involuntary tension just triggered a shift from {frm_mode} into {to_mode} "
+                f"because {reason}. Physically, {physics}.\n"
+                "CRITICAL: Treat his pelvic contractions as AUTOMATIC, INVOLUNTARY reflexes of his body — NEVER say he is "
+                "'trying' or 'attempting' to clench. Instead, comment playfully on his body betraying him or triggering the circuit "
+                "you designed (e.g. teasing him to try holding still next time, or enjoying how faithfully the circuit catches him out). "
+                "Weave this naturally into the scene in your own fresh words — no numbers, percentages, or kPa."
             )
             _speak_reaction(core, orig_chat, gw, log, prompt, f"AUTO->{to_mode}")
             return
 
-    # 2. Sustained clench narration (45 s cooldown)
+    # 2. Selective sustained clench reaction (90 s cooldown)
     mode = info.get("mode")
-    if mode not in MODE_CUES or info.get("drive", 0.0) < 0.52:
+    if mode not in MODE_PHYSICS or info.get("drive", 0.0) < 0.60:
         return
     with _LOCK:
         if _STATE["inflight"] or (now - _STATE["last_narrated_at"]) < CLENCH_COOLDOWN_SECONDS:
             return
         _STATE["inflight"] = True
         _STATE["last_narrated_at"] = now
-    cue = MODE_CUES[mode]
+    physics = MODE_PHYSICS[mode]
     prompt = (
-        f"CIVET BIOFEEDBACK REACTION: Stephen just clenched noticeably. {cue} "
-        "Respond in 1 short, natural, intimate spoken sentence reacting to his clench. "
-        "Do not mention percentages, kPa, or technical names."
+        f"BODY-FEEDBACK UNDERSTANDING: Stephen's body just had an involuntary contraction/reflex while {physics}.\n"
+        "CRITICAL: Never say he is 'trying' or 'attempting' to clench — it is an automatic bodily reflex. "
+        "React in 1 fresh, original sentence in character (for example, noting that his body just tripped the denial circuit "
+        "you designed, teasing him gently to hold still next time, or savoring the frustration as you conduct him). "
+        "No numbers, percentages, or kPa."
     )
     _speak_reaction(core, orig_chat, gw, log, prompt, f"CLENCH({mode})")
 
 
 def install(gw: Any, log: Any = print) -> None:
-    """Install Civet semantic mode control and Adaptive Auto-Mode narration."""
+    """Install Civet semantic mode control and selective, context-aware narration."""
     cls = gw.GwendolynCore
     if getattr(cls, "_civet_modes_installed", False):
         return
@@ -262,13 +318,16 @@ def install(gw: Any, log: Any = print) -> None:
         info = _live_civet_info(self)
         if (info.get("fresh") or executed_note) and isinstance(messages, list) and messages and phase != "dual-voice-bounce":
             mode = info.get("mode", "custom")
-            cue = MODE_CUES.get(mode, info.get("cue", ""))
+            physics = MODE_PHYSICS.get(mode, "")
             auto_txt = f"Auto-20s={'ON' if info.get('auto_mode') else 'OFF'} ({'Denial arc' if info.get('denial_arc') else 'Escalate arc'}, trend={info.get('trend_20s')})"
-            clench_note = "Stephen is actively clenching right now." if info.get("drive", 0.0) >= 0.45 else "Civet pressure is calm."
+            clench_note = "His body is having an involuntary contraction/reflex right now." if info.get("drive", 0.0) >= 0.45 else "His body's tension is currently calm."
             note = (
-                f"CIVET BIOFEEDBACK STATE: mode={mode} | {auto_txt}. {cue} {clench_note}\n"
-                "You may change the Civet biofeedback rules anytime by adding one silent tag at the end of your reply: "
-                "[civet: escalate], [civet: neutral], [civet: deescalate], or [civet: denial] (stripped before speaking)."
+                f"BODY-FEEDBACK CONTEXT ({auto_txt}): {physics}. {clench_note}\n"
+                "IMPORTANT: Any clenches/contractions are AUTOMATIC, INVOLUNTARY reflexes of his body — never describe them as deliberate 'attempts'. "
+                "Frame them as his body betraying him or triggering the circuit you designed (teasing him to hold still, savoring his frustration). "
+                "Weave this naturally when relevant (never repeat stock lines or cite numbers). "
+                "To change the biofeedback rules yourself, append one silent tag: "
+                "[civet: escalate], [civet: neutral], [civet: deescalate], or [civet: denial]."
             )
             if executed_note:
                 note = executed_note + "\n" + note
@@ -310,4 +369,4 @@ def install(gw: Any, log: Any = print) -> None:
         cls.restim_sensor_checkin_tick = _civet_checkin
 
     cls._civet_modes_installed = True
-    log("PATCH civet_modes installed (fuzzy STT + Auto-20s transition & clench narration)")
+    log("PATCH civet_modes installed (selective context-aware biofeedback narration)")
