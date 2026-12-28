@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.52.5-alpha1"
+APP_VERSION = "0.52.6-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -6032,6 +6032,17 @@ This personality governs selection, pacing and interpretation—not Vector truth
             return choices[0].get("message") or {}
         return data.get("message") or {}
 
+    def _ollama_num_ctx(self) -> int:
+        raw = self.cfg.get("ollama_num_ctx")
+        if raw is not None:
+            try:
+                val = int(raw)
+                if val >= 2048:
+                    return val
+            except (TypeError, ValueError):
+                pass
+        return 8192 if self.compact_prompt_enabled() else 16384
+
     def warm_ollama(self) -> None:
         """Load Qwen early and keep it resident before GPU-heavy TTS starts.
 
@@ -6060,7 +6071,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             payload.update({
                 "think": False,
                 "keep_alive": keep_alive,
-                "options": {"temperature": 0.0, "num_predict": 2},
+                "options": {"temperature": 0.0, "num_predict": 2, "num_ctx": self._ollama_num_ctx()},
             })
         label = "llama-server" if backend == "openai" else "Ollama"
         self.emit("log", f"Warming {label} model {model}…")
@@ -6203,7 +6214,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
             payload.update({
                 "think": False,
                 "keep_alive": keep_alive,
-                "options": {"temperature": temperature, "num_predict": max_predict},
+                "options": {"temperature": temperature, "num_predict": max_predict, "num_ctx": self._ollama_num_ctx()},
             })
         if tools:
             payload["tools"] = tools

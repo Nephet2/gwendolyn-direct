@@ -3,6 +3,7 @@
   "llm_backend": "openai",
   "ollama_base": "http://127.0.0.1:11434",
   "ollama_model": "qwen3:14b",
+  "ollama_num_ctx": 16384,
   "openai_base": "http://127.0.0.1:8091/v1",
   "openai_model": "gwendolyn",
   "openai_api_key": "",

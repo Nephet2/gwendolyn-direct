@@ -47,6 +47,10 @@ from authors_note import install as install_authors_note, attach as attach_autho
 install_authors_note(gw, root=PATCHES, log=gw.log)
 from civet_modes import install as install_civet_modes
 install_civet_modes(gw, gw.log)
+from motion_modes import install as install_motion_modes
+install_motion_modes(gw, gw.log)
+from sensor_scope import install as install_sensor_scope, attach as attach_sensor_scope
+install_sensor_scope(gw, gw.log)
 from persona_presets import install as install_persona_presets, attach as attach_persona_presets
 install_persona_presets(gw, profile_path=gw.PROFILE_PATH, presets_dir=ROOT / 'persona_presets', log=gw.log)
 from persona_label import install as install_persona_label

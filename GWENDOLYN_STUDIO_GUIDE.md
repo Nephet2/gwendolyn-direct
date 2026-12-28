@@ -26,6 +26,8 @@ Double-click **`GWENDOLYN_STUDIO.bat`** after running `SETUP_GWENDOLYN.bat` once
 - **Personality Drift (Twists):** `Off` / `Subtle` / `Dynamic` / `Wild` — periodically injects a temporary 2–3 turn shift (*Darker*, *More Assertive*, *More Explicit*, *Less Kind*, *Velvet Fake-Out*, *Mock Interrogation*, *Clinical Fascination*, *Conspiratorial Aside*) so no two sessions feel scripted.
 - **Depth-2 Author's Note & Anti-Slop:** Injected 2 turns from the bottom of chat history where 12B local models obey steering most strongly.
 - **TTS Voice Backend & Civet Sensor Mode:** Choose `kokoro`, `chatterbox`, `f5`, or `voicestudio`, and `Clench` or `Balloon (Swell)`.
+- **Movement Game (Optional):** Choose `Off (No Movement Game)`, `Traffic-Light (Red / Amber / Green)`, `Hold Still Only`, or `Green Light Only` — works seamlessly with Vector 1A `v1.6.0-alpha117+`'s **Funscript Auto-Plan**, **ReStim IMU**, **Pawprints**, and **Rhythm Bar Overlay**.
+- **Live Multi-Sensor Scope (`Live Sensor Scope`):** Click in Studio's top bar to watch real-time waveforms for Civet kPa, ReStim IMU (Vel/Pos), ReStim AS5311, Pawprints (Movement & Angle Δ°), and Heart Rate BPM.
 - Click **`Save Session Features`** — writes to `config.json` and pushes live if Gwendolyn is already running.
 
 ### Tab 4 — `4. Launch` *(Status check, Civet calibration & Go)*
@@ -67,3 +69,5 @@ Double-click **`GWENDOLYN_STUDIO.bat`** after running `SETUP_GWENDOLYN.bat` once
   3. **Model server unreachable (`127.0.0.1:8091`):** Run `START_MODEL.bat` and wait for `llama-server` to finish loading the GGUF model (~10 GB VRAM for 12B Q4_K_M).
   4. **Civet not calibrating:** Ensure Civet is in Bluetooth advertising mode (5 clicks on back button), Vector 1A is online, then click **Calibrate Civet** in Studio Tab 4.
   5. **Python / venv errors:** Re-run `SETUP_GWENDOLYN.bat` using 64-bit Python 3.11 or 3.12 on Windows 10/11, then run `CHECK_SETUP.bat` and paste its output to your LLM helper.
+  6. **Ollama `HTTP 400` context length overflow:** Gwendolyn Direct `v0.52.6-alpha1+` automatically sends `"num_ctx": 16384` (or `8192` in Compact Prompt Mode) on Ollama warm-up and chat requests (`ollama_num_ctx` in `config.json`). If VRAM is tight, tick **Compact Prompt Mode** in Studio Tab 3.
+  7. **ReStim IMU / AS5311 / Pawprints Sensors:** Vector 1A `v1.6.0-alpha117+` exposes `restim_sensors` (`ws://localhost:12355/sensors/imu` and `/sensors/as5311`), `pawprints` (movement + single-axis inclination `Δ°`), and `movement_conductor` (Traffic-Light Auto-Plan + Rhythm Sync) in `/v1/state`. Gwendolyn's `patches/sensor_scope.py` and `patches/motion_modes.py` automatically read these and narrate switches in character (turn off anytime via Studio Tab 3 → **Movement Game: Off**).

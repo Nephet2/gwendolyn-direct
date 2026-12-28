@@ -42,6 +42,12 @@ DENSITY_LEVELS = ("Quiet", "Balanced", "High", "Continuous")
 DUAL_MODES = ("Alternate + Bounce", "Eleanor + Chime-in", "Alternate Only", "Off")
 POV_MODES = ("1st Person (Direct)", "Playful Mix", "3rd Person (Narrator)", "Overheard Conspiracy")
 TWIST_LEVELS = ("Off", "Subtle", "Dynamic", "Wild")
+MOVEMENT_GAMES = (
+    "Off (No Movement Game)",
+    "Traffic-Light (Red / Amber / Green)",
+    "Hold Still Only (Composure Test)",
+    "Green Light Only (Thrust Sync)",
+)
 TTS_BACKENDS = ("kokoro", "chatterbox", "f5", "voicestudio")
 CIVET_SENSOR_MODES = (("clench", "Clench"), ("swell", "Balloon (Swell)"))
 DEFAULT_AUTHORS_NOTE = (
@@ -126,14 +132,14 @@ class GwendolynStudioApp:
         self._active_scenario_key = str(self._cfg.get("active_scenario") or "dual_velvet_iron")
         self._active_scenario_label = "Velvet & Iron"
 
-        # ---- Top Header ----
-        header = tk.Frame(self.root, bg="#0b1220", padx=14, pady=10)
+        # ---- Top Header (2-row layout so buttons are never clipped) ----
+        header = tk.Frame(self.root, bg="#0b1220", padx=14, pady=8)
         header.pack(fill="x")
-        tk.Label(header, text="Gwendolyn Studio", bg="#0b1220", fg="#38bdf8", font=("Segoe UI", 16, "bold")).pack(side="left")
-        self.summary_var = tk.StringVar(value="")
-        tk.Label(header, textvariable=self.summary_var, bg="#0b1220", fg="#94a3b8", font=("Segoe UI", 9)).pack(side="left", padx=(16, 0))
+        header_top = tk.Frame(header, bg="#0b1220")
+        header_top.pack(fill="x")
+        tk.Label(header_top, text="Gwendolyn Studio", bg="#0b1220", fg="#38bdf8", font=("Segoe UI", 15, "bold")).pack(side="left")
         tk.Button(
-            header,
+            header_top,
             text="Open Vector /hud",
             bg="#1e293b",
             fg="#38bdf8",
@@ -145,7 +151,7 @@ class GwendolynStudioApp:
             command=lambda: webbrowser.open(f"{self._vector_base}/hud"),
         ).pack(side="right")
         tk.Button(
-            header,
+            header_top,
             text="Copy AI Setup Prompt",
             bg="#4f46e5",
             fg="white",
@@ -156,6 +162,20 @@ class GwendolynStudioApp:
             cursor="hand2",
             command=self._copy_ai_setup_prompt,
         ).pack(side="right", padx=(0, 8))
+        tk.Button(
+            header_top,
+            text="Live Sensor Scope",
+            bg="#0d9488",
+            fg="white",
+            font=("Segoe UI", 9, "bold"),
+            relief="flat",
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=self._open_sensor_scope,
+        ).pack(side="right", padx=(0, 8))
+        self.summary_var = tk.StringVar(value="")
+        tk.Label(header, textvariable=self.summary_var, bg="#0b1220", fg="#94a3b8", font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(4, 0))
 
         # ---- 4-Tab Notebook ----
         self.notebook = ttk.Notebook(self.root)
@@ -331,10 +351,16 @@ class GwendolynStudioApp:
         ttk.Combobox(r_pov, textvariable=self.pov_var, values=POV_MODES, state="readonly", width=22).pack(side="left")
 
         r_tw = ttk.Frame(left, style="Card.TFrame")
-        r_tw.pack(fill="x", pady=(0, 12))
+        r_tw.pack(fill="x", pady=(0, 8))
         ttk.Label(r_tw, text="Personality Drift (Twists):", style="Card.TLabel", width=24).pack(side="left")
         self.twist_var = tk.StringVar(value=str(self._cfg.get("twist_intensity") or "Subtle"))
         ttk.Combobox(r_tw, textvariable=self.twist_var, values=TWIST_LEVELS, state="readonly", width=22).pack(side="left")
+
+        r_mg = ttk.Frame(left, style="Card.TFrame")
+        r_mg.pack(fill="x", pady=(0, 12))
+        ttk.Label(r_mg, text="Movement Game:", style="Card.TLabel", width=24).pack(side="left")
+        self.movement_game_var = tk.StringVar(value=str(self._cfg.get("movement_game_mode") or MOVEMENT_GAMES[1]))
+        ttk.Combobox(r_mg, textvariable=self.movement_game_var, values=MOVEMENT_GAMES, state="readonly", width=28).pack(side="left")
 
         self.an_enabled_var = tk.BooleanVar(value=bool(self._cfg.get("authors_note_enabled", True)))
         tk.Checkbutton(left, text="Enable Depth-2 Author's Note & Anti-Slop Steering", variable=self.an_enabled_var, bg="#1e293b", fg="#f1f5f9", selectcolor="#0f172a", activebackground="#1e293b", activeforeground="#f1f5f9", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(4, 2))
@@ -384,6 +410,7 @@ class GwendolynStudioApp:
             "narration_density": self.density_var.get(),
             "narrative_pov": self.pov_var.get(),
             "twist_intensity": self.twist_var.get(),
+            "movement_game_mode": self.movement_game_var.get(),
             "authors_note_enabled": bool(self.an_enabled_var.get()),
             "authors_note_text": self.an_text.get("1.0", "end").strip(),
             "tts_backend": self.tts_var.get(),
@@ -521,6 +548,10 @@ class GwendolynStudioApp:
                 self.root.after(2000, self._poll_status)
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _open_sensor_scope(self) -> None:
+        import sensor_scope
+        sensor_scope.open_scope(self.root, vector_base=self._vector_base)
 
     def _copy_ai_setup_prompt(self) -> None:
         self.root.clipboard_clear()
