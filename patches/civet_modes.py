@@ -71,9 +71,89 @@ _STATE: dict[str, Any] = {
     "last_poll_at": 0.0,
     "inflight": False,
     "recent_remarks": [],
+    "recent_event_times": [],
+    "last_angle_idx": -1,
 }
-TRANSITION_COOLDOWN_SECONDS = 85.0
-CLENCH_COOLDOWN_SECONDS = 90.0
+TRANSITION_COOLDOWN_SECONDS = 115.0
+CLENCH_COOLDOWN_SECONDS = 145.0
+
+# 8 distinct conversational angles so repeated biofeedback triggers NEVER sound repetitive.
+DENIAL_ANGLES: tuple[tuple[str, str], ...] = (
+    (
+        "long_evening",
+        "Playful pacing: notice how quickly he is getting worked up and gently tell him to contain himself because you have a long evening planned for him.",
+    ),
+    (
+        "savor_journey",
+        "Warm, knowing reminder: tease him about trying to rush to the finish line when the journey itself is far too enjoyable to cut short.",
+    ),
+    (
+        "dry_amusement",
+        "Dry understatement: offer one crisp, wry, effortlessly calm remark about how eager his body is — zero melodrama.",
+    ),
+    (
+        "architect_joy",
+        "Proud delight: let a flash of genuine, irrepressible joy slip out that the denial circuit you engineered just caught him right on cue.",
+    ),
+    (
+        "so_close",
+        "Tantalizing 'so close': tease him that the prize felt right within reach a heartbeat ago — and playfully dare him to chase it again.",
+    ),
+    (
+        "breath_composure",
+        "Grounded composure coaching: warmly invite him to drop his shoulders, slow his breath, and settle back into the rhythm with you.",
+    ),
+    (
+        "multi_session",
+        "The long game: smile at the thought of stretching this evolving cycle across tonight and well into the next session too.",
+    ),
+    (
+        "conspiratorial",
+        "Sly observation: treat his eagerness as an endearing private joke — amused at how transparent his anticipation is.",
+    ),
+)
+
+ESCALATE_ANGLES: tuple[tuple[str, str], ...] = (
+    (
+        "dare_chase",
+        "Vigorously, warmly encourage him to chase release right now — make the finish line feel tantalizingly within reach, secretly delighted because you know your circuit is waiting.",
+    ),
+    (
+        "lean_in",
+        "Build momentum with playful warmth — urge him not to hold back and see how far he can ride this surge.",
+    ),
+    (
+        "tease_threshold",
+        "Lean closer in tone and ask playfully if he thinks this might finally be the wave that carries him over.",
+    ),
+)
+
+
+def _next_angle(deck: tuple[tuple[str, str], ...]) -> tuple[str, str]:
+    with _LOCK:
+        nxt = (_STATE["last_angle_idx"] + 1) % len(deck)
+        _STATE["last_angle_idx"] = nxt
+        return deck[nxt]
+
+
+def _effective_cooldown(base: float, now: float) -> float:
+    """Widen cooldown automatically if Civet fires repeatedly (prevents nagging on sensitive thresholds)."""
+    with _LOCK:
+        recent = [t for t in _STATE["recent_event_times"] if (now - t) <= 600.0]
+        _STATE["recent_event_times"] = recent
+        if len(recent) >= 4:
+            return base * 1.9
+        if len(recent) >= 2:
+            return base * 1.4
+        return base
+
+
+def _extract_spoken_line(raw: Any) -> str:
+    if isinstance(raw, dict):
+        raw = raw.get("content") or raw.get("text") or ""
+    txt = str(raw or "").strip().strip('"').strip("'")
+    txt = TAG_RE.sub("", txt).strip()
+    return txt
 
 
 def canonical_mode(raw: str) -> str | None:
@@ -170,13 +250,11 @@ def _recent_dialogue_snippet(core: Any, limit: int = 4) -> str:
 
 
 def _is_notable_transition(trans: dict[str, Any]) -> bool:
-    """Only comment on meaningful shifts, not every routine 20 s micro-step."""
+    """Only comment on high-impact shifts (entering Denial or surging back to Escalate), never routine Neutral."""
     frm = str(trans.get("from") or "").lower()
     to = str(trans.get("to") or "").lower()
     reason = str(trans.get("reason") or "").lower()
     if to == "denial" or "civhigh" in reason:
-        return True
-    if frm == "denial" and to in ("neutral", "escalate"):
         return True
     if to == "escalate" and frm != "escalate":
         return True
@@ -190,22 +268,27 @@ def _speak_reaction(core: Any, orig_chat: Any, gw: Any, log: Any, prompt: str, t
                 return
             recent_ctx = _recent_dialogue_snippet(core, limit=4)
             with _LOCK:
-                avoid = list(_STATE["recent_remarks"][-4:])
+                avoid = list(_STATE["recent_remarks"][-5:])
             avoid_block = ""
             if avoid:
-                avoid_block = "\nAlready said recently (DO NOT reuse their phrasing or metaphors):\n" + "\n".join(f"- {x}" for x in avoid)
+                avoid_block = (
+                    "\nAlready said recently (DO NOT reuse their opening words, phrases, or metaphors — "
+                    "especially avoid repeating 'involuntary', 'tenses', 'betraying', or 'circuit'):\n"
+                    + "\n".join(f"- {x}" for x in avoid)
+                )
             ctx_block = f"\nRecent conversation:\n{recent_ctx}" if recent_ctx else ""
             msgs = [
                 {"role": "system", "content": prompt + ctx_block + avoid_block},
-                {"role": "user", "content": "Speak 1 fresh, original sentence in character reacting to what his body is doing right now."},
+                {"role": "user", "content": "Speak 1 fresh, natural, original sentence in character right now. Plain dialogue only."},
             ]
-            line = str(orig_chat(core, msgs, None, phase="vector-narration") or "").strip().strip('"')
+            line = _extract_spoken_line(orig_chat(core, msgs, None, phase="vector-narration"))
             if not line or len(line) < 10:
                 return
             with _LOCK:
                 _STATE["recent_remarks"].append(line[:140])
                 if len(_STATE["recent_remarks"]) > 8:
                     _STATE["recent_remarks"] = _STATE["recent_remarks"][-8:]
+                _STATE["recent_event_times"].append(time.monotonic())
             try:
                 core.history.append({"role": "assistant", "content": line})
                 if hasattr(core, "trim_history"):
@@ -249,7 +332,7 @@ def _check_civet_events(core: Any, orig_chat: Any, gw: Any, log: Any) -> None:
                 is_new = False
             elif t_at != _STATE["last_transition_at"]:
                 _STATE["last_transition_at"] = t_at
-                cooldown_ok = (now - _STATE["last_narrated_at"]) >= TRANSITION_COOLDOWN_SECONDS
+                cooldown_ok = (now - _STATE["last_narrated_at"]) >= _effective_cooldown(TRANSITION_COOLDOWN_SECONDS, now)
                 is_new = _is_notable_transition(trans) and cooldown_ok and not _STATE["inflight"]
                 if is_new:
                     _STATE["inflight"] = True
@@ -259,58 +342,35 @@ def _check_civet_events(core: Any, orig_chat: Any, gw: Any, log: Any) -> None:
         if is_new:
             to_mode = str(trans.get("to") or "neutral")
             frm_mode = str(trans.get("from") or "")
-            reason = str(trans.get("reason") or "his tension shifted")
-            physics = MODE_PHYSICS.get(to_mode, "")
             if to_mode == "escalate":
-                role_cue = (
-                    "Vigorously, warmly encourage him to chase release right now — make the finish line feel "
-                    "tantalizingly within reach, secretly delighted because you know the denial circuit you designed "
-                    "will ultimately prevail."
-                )
-            elif to_mode == "denial":
-                role_cue = (
-                    "Express genuine, irrepressible joy that the denial circuit YOU designed just caught him again! "
-                    "Remember: Stephen genuinely wants release — NEVER suggest denial was his idea. Relish how faithfully "
-                    "your circuit keeps the reward just out of reach, eager to stretch this cycle into the next session too."
-                )
+                angle_name, angle_cue = _next_angle(ESCALATE_ANGLES)
             else:
-                role_cue = (
-                    "Comment playfully on his body's automatic reflexes tripping the circuit YOU designed — "
-                    "never suggest denial was his idea, and savor keeping the long game alive."
-                )
+                angle_name, angle_cue = _next_angle(DENIAL_ANGLES)
             prompt = (
-                f"BODY-FEEDBACK UNDERSTANDING: His body's involuntary tension just triggered a shift from {frm_mode} into {to_mode} "
-                f"because {reason}. Physically, {physics}.\n"
-                "CRITICAL: Treat his pelvic contractions as AUTOMATIC, INVOLUNTARY reflexes of his body — NEVER say he is "
-                "'trying' or 'attempting' to clench, and NEVER imply denial is his idea (in this roleplay he genuinely wants release). "
-                f"{role_cue} Weave this naturally into the scene in your own fresh words — no numbers, percentages, or kPa."
+                f"MOMENT ({frm_mode} -> {to_mode}, angle={angle_name}): {angle_cue}\n"
+                "Rules: 1 natural spoken sentence in character. Do NOT mention numbers, percentages, kPa, "
+                "or say he chose to clench/chose denial (he genuinely wants release). "
+                "Avoid clinical words like 'involuntary', 'tenses', or 'spasms' — sound human, warm, and varied."
             )
-            _speak_reaction(core, orig_chat, gw, log, prompt, f"AUTO->{to_mode}")
+            _speak_reaction(core, orig_chat, gw, log, prompt, f"AUTO->{to_mode}[{angle_name}]")
             return
 
-    # 2. Selective sustained clench reaction (90 s cooldown)
+    # 2. Selective sustained arousal reaction (adaptive fatigue-backed cooldown)
     mode = info.get("mode")
-    if mode not in MODE_PHYSICS or info.get("drive", 0.0) < 0.60:
+    if mode not in ("denial", "escalate") or info.get("drive", 0.0) < 0.72:
         return
     with _LOCK:
-        if _STATE["inflight"] or (now - _STATE["last_narrated_at"]) < CLENCH_COOLDOWN_SECONDS:
+        if _STATE["inflight"] or (now - _STATE["last_narrated_at"]) < _effective_cooldown(CLENCH_COOLDOWN_SECONDS, now):
             return
         _STATE["inflight"] = True
         _STATE["last_narrated_at"] = now
-    physics = MODE_PHYSICS[mode]
+    angle_name, angle_cue = _next_angle(DENIAL_ANGLES if mode == "denial" else ESCALATE_ANGLES)
     prompt = (
-        f"BODY-FEEDBACK UNDERSTANDING: Stephen's body just had an involuntary contraction/reflex while {physics}.\n"
-        "CRITICAL: Never say he is 'trying' or 'attempting' to clench (it is an automatic bodily reflex), and NEVER suggest "
-        "denial was his idea — he genuinely wants release. React in 1 fresh, original sentence in character: "
-        + (
-            "express genuine, irrepressible joy that the denial circuit you designed just prevailed again, keeping the prize "
-            "tantalizingly out of reach so this evolving game can continue into the next session too."
-            if mode == "denial"
-            else "vigorously encourage him toward the edge, knowing your circuit is waiting to catch him."
-        )
-        + " No numbers, percentages, or kPa."
+        f"MOMENT (sustained surge during {mode}, angle={angle_name}): {angle_cue}\n"
+        "Rules: 1 fresh, natural spoken sentence in character. Never mention numbers, percentages, kPa, "
+        "or imply denial was his idea. Skip clinical words like 'involuntary' or 'tenses' — keep it conversational and fresh."
     )
-    _speak_reaction(core, orig_chat, gw, log, prompt, f"CLENCH({mode})")
+    _speak_reaction(core, orig_chat, gw, log, prompt, f"SURGE({mode})[{angle_name}]")
 
 
 def install(gw: Any, log: Any = print) -> None:

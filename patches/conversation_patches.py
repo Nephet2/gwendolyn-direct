@@ -145,6 +145,7 @@ LABELS = {
 VALUE_LABELS = {
     'top_moving_focus': 'Moving Focus',
     'top_depth_spread': 'Depth Spread',
+    'top_split_stroke_cascade': 'Split-Stroke Cascade',
     'mcb_tease': 'Tease',
     'mcb_calm': 'Calm',
     'mcb_release': 'Release',

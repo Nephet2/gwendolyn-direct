@@ -50,7 +50,7 @@ from restim_sensor_bridge import RestimSensorBridge
 from civet_sensor_bridge import CivetSensorBridge
 from civet_pressure_display import build_civet_tab, conversational_context as civet_conversational_context
 
-APP_VERSION = "0.52.7-alpha1"
+APP_VERSION = "0.52.8-alpha1"
 SESSION_MODE = os.environ.get("GWENDOLYN_SESSION_MODE", "vector").strip().lower()
 if SESSION_MODE not in {"vector", "signal_lab"}:
     SESSION_MODE = "vector"
@@ -1110,6 +1110,8 @@ def direct_vector_action(text: str, vector_stopped: bool = False) -> Optional[Tu
     if re.search(r"\bnormal\s+texture\b", t):
         return "vector_set_texture", {"texture": "Normal"}
 
+    if any(x in t for x in ("split stroke", "split-stroke", "cascade")):
+        return "vector_set_primary_spatial", {"primary_spatial": "top_split_stroke_cascade"}
     if any(x in t for x in ("depth spread", "dip spread", "deep spread")):
         return "vector_set_primary_spatial", {"primary_spatial": "top_depth_spread"}
     if any(x in t for x in ("moving focus", "move focus")):
@@ -1242,7 +1244,7 @@ TOOLS = [
     {"type":"function","function":{"name":"vector_generated_motion_resume","description":"Resume the currently armed generated incoming motion plan.","parameters":{"type":"object","properties":{}}}},
     {"type":"function","function":{"name":"vector_use_authored_tcode","description":"Return Vector to its normal authored incoming T-code source.","parameters":{"type":"object","properties":{}}}},
     {"type":"function","function":{"name":"vector_set_texture","description":"Set captured Texture profile.","parameters":{"type":"object","properties":{"texture":{"type":"string","enum":["Smoothest","Smooth","Normal","Rough","Roughest"]}},"required":["texture"]}}},
-    {"type":"function","function":{"name":"vector_set_primary_spatial","description":"Set top behaviour: moving focus or depth spread.","parameters":{"type":"object","properties":{"primary_spatial":{"type":"string","enum":["top_moving_focus","top_depth_spread"]}},"required":["primary_spatial"]}}},
+    {"type":"function","function":{"name":"vector_set_primary_spatial","description":"Set Primary Spatial pattern (increasing electrode coherence: top_moving_focus < top_depth_spread < top_split_stroke_cascade). Works alongside Top Focus, Bottom Focus, and Prostate Harmony.","parameters":{"type":"object","properties":{"primary_spatial":{"type":"string","enum":["top_moving_focus","top_depth_spread","top_split_stroke_cascade"]}},"required":["primary_spatial"]}}},
     {"type":"function","function":{"name":"vector_set_variation","description":"Set captured Variation profile.","parameters":{"type":"object","properties":{"variation":{"type":"string","enum":["Still","Subtle","Normal","Lively","Wild"]}},"required":["variation"]}}},
     {"type":"function","function":{"name":"vector_set_symphony_mix","description":"Set Symphony Mix profile.","parameters":{"type":"object","properties":{"symphony_mix":{"type":"string","enum":["Balanced Classic","Contrary Motion","Call & Response","Anchored Groove"]}},"required":["symphony_mix"]}}},
     {"type":"function","function":{"name":"vector_set_top_focus","description":"Set anatomical top Spatial Focus. E1 glans, E2 shaft, E3 lower shaft, E4 root.","parameters":{"type":"object","properties":{"top_focus":{"type":"string","enum":["Glans Focus","Shaft Focus","Lower Shaft Focus","Root Focus","Top Sweep","Top Full"]}},"required":["top_focus"]}}},
@@ -1791,7 +1793,7 @@ def select_tools_for_turn(text: str, pending_proposal: str = "") -> List[Dict[st
         add("vector_set_variation", "vector_set_rolling_variety")
     if re.search(r"\b(?:symphony(?:\s+mix)?|mix\s+(?:profile|preset|mode)|balanced classic|contrary motion|call (?:and )?response|call response|anchored groove)\b", t):
         add("vector_set_symphony_mix")
-    if re.search(r"\b(?:moving focus|depth spread|spatial|spread)\b", t):
+    if re.search(r"\b(?:moving focus|depth spread|split[\s\-]?stroke|cascade|spatial|spread)\b", t):
         add("vector_set_primary_spatial")
     if re.search(r"\b(?:glans|shaft|root|top|upper)\b", t):
         add("vector_set_top_focus", "vector_top_spatial_gain")
@@ -5558,7 +5560,7 @@ This personality governs selection, pacing and interpretation—not Vector truth
                 "This is also a narrative beat: you may make a brief observation, tease, callback, foreshadow, deliberately remain quiet, or propose ONE specific bounded Vector change. Use the selected narrative beat and authoritative timeline when available. "
                 "Do not force a Vector proposal simply because the timer fired. "
                 "If a strong or interesting authored section is about to arrive, you may deliberately defer and briefly say why instead of proposing a change. "
-                "If the next section is steady or repetitive, prefer a contrasting but sensible option such as texture, variation, Moving Focus/Depth Spread, top/bottom focus, a targeted-stroke preset, or a temporary tempo window. For 2x tempo, use only 10-15 seconds when current authored energy is challenging/testing; relaxing/moderate sections can support 30-60 seconds. Half speed may be used as longer relief or contrast. "
+                "If the next section is steady or repetitive, prefer a contrasting but sensible option such as texture, variation, Moving Focus / Depth Spread / Split-Stroke Cascade (increasing electrode coherence: top_moving_focus < top_depth_spread < top_split_stroke_cascade; all three pair freely with top/bottom focus and Prostate Harmony), top/bottom focus, a targeted-stroke preset, or a temporary tempo window. For 2x tempo, use only 10-15 seconds when current authored energy is challenging/testing; relaxing/moderate sections can support 30-60 seconds. Half speed may be used as longer relief or contrast. "
                 "Never invent an upcoming rise, transition, focus shift, or dramatic turn that is not present in the supplied timeline. "
                 "For proactive spoken remarks, follow the selected response verbosity; at expansive verbosity, develop three to six sentences with continuity and variety. "
                 "If proposing, use the exact form 'I propose [one exact change]. Shall I do that?' and name a deterministic dimension and direction/value (for example top intensity up, bottom intensity down, Smooth texture, or Lower Shaft Focus); never ask approval for vague 'more intensity'. "

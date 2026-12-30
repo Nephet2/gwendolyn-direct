@@ -492,7 +492,7 @@ def conduct(core,gw):
                 'Favor options aligned with state.personality_sensory_signature and state.active_scenario (when present), and match your chosen change to narrative_context, narrative_arc, narrative_stage, and script activity so the shift deepens immersion. '
                 'Args format by action: '
                 'texture:{"texture":label}, variation:{"variation":label}, top_focus:{"top_focus":label}, bottom_focus:{"bottom_focus":label}, '
-                'primary_spatial:{"primary_spatial":id}, symphony_mix:{"symphony_mix":label}, prostate_harmony:{"prostate_harmony":label}, '
+                'primary_spatial:{"primary_spatial":id} (coherence ladder: top_moving_focus < top_depth_spread < top_split_stroke_cascade; Top/Bottom Focus & Prostate Harmony stay free to vary alongside any of them), symphony_mix:{"symphony_mix":label}, prostate_harmony:{"prostate_harmony":label}, '
                 'l0_shaping:{"l0_shaping":mode,"strength":"gentle|medium|strong"}, pulse_feel:{"restless":"off|low|medium|high","duty_cycle":true|false}, '
                 'tempo:{"scale":0.5|1.0|2.0,"duration_seconds":10|15|30|60}, event:{"event":id,"duration_seconds":12-60}, '
                 'mode:{"mode":"'+' | '.join(MODES)+'"} (three-phase alpha/beta only), '
