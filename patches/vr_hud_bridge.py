@@ -82,6 +82,28 @@ def start_bridge(app: Any, save_config: Any) -> ThreadingHTTPServer | None:
                     if callable(save_config):
                         save_config(app.cfg)
                     result["value"] = chosen
+                elif action == "dual_voice_cast":
+                    import dual_voice as _dv
+                    import pocket_voice_options as _pvo
+                    cast_data = json.loads(value) if isinstance(value, str) else (value if isinstance(value, dict) else {})
+                    if isinstance(cast_data, dict):
+                        if "dual_voice_mode" in cast_data:
+                            cast_data["dual_voice_mode"] = _dv.normalize_mode(cast_data["dual_voice_mode"])
+                        for c in (getattr(app, "cfg", None), getattr(core, "cfg", None)):
+                            if isinstance(c, dict):
+                                for ck in ("dual_voice_mode", "dual_voice_slot1", "dual_voice_slot2", "dual_voice_voice1", "dual_voice_voice2"):
+                                    if ck in cast_data and cast_data[ck]:
+                                        c[ck] = cast_data[ck]
+                        _dv.sync_voices_from_cfg(getattr(app, "cfg", None))
+                        v1 = str(cast_data.get("dual_voice_voice1") or "").strip().lower()
+                        if v1 in _pvo.BREEZE_VOICES:
+                            _pvo.remember_breeze_voice(v1)
+                            for c in (getattr(app, "cfg", None), getattr(core, "cfg", None)):
+                                if isinstance(c, dict):
+                                    _pvo.apply_breeze_voice(c, v1)
+                        if callable(save_config):
+                            save_config(app.cfg)
+                        result["value"] = cast_data
                 elif action == "narration_density":
                     import narration_density as _nd
                     chosen = _nd.normalize_level(value)

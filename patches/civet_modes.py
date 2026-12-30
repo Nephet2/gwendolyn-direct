@@ -261,13 +261,29 @@ def _check_civet_events(core: Any, orig_chat: Any, gw: Any, log: Any) -> None:
             frm_mode = str(trans.get("from") or "")
             reason = str(trans.get("reason") or "his tension shifted")
             physics = MODE_PHYSICS.get(to_mode, "")
+            if to_mode == "escalate":
+                role_cue = (
+                    "Vigorously, warmly encourage him to chase release right now — make the finish line feel "
+                    "tantalizingly within reach, secretly delighted because you know the denial circuit you designed "
+                    "will ultimately prevail."
+                )
+            elif to_mode == "denial":
+                role_cue = (
+                    "Express genuine, irrepressible joy that the denial circuit YOU designed just caught him again! "
+                    "Remember: Stephen genuinely wants release — NEVER suggest denial was his idea. Relish how faithfully "
+                    "your circuit keeps the reward just out of reach, eager to stretch this cycle into the next session too."
+                )
+            else:
+                role_cue = (
+                    "Comment playfully on his body's automatic reflexes tripping the circuit YOU designed — "
+                    "never suggest denial was his idea, and savor keeping the long game alive."
+                )
             prompt = (
                 f"BODY-FEEDBACK UNDERSTANDING: His body's involuntary tension just triggered a shift from {frm_mode} into {to_mode} "
                 f"because {reason}. Physically, {physics}.\n"
                 "CRITICAL: Treat his pelvic contractions as AUTOMATIC, INVOLUNTARY reflexes of his body — NEVER say he is "
-                "'trying' or 'attempting' to clench. Instead, comment playfully on his body betraying him or triggering the circuit "
-                "you designed (e.g. teasing him to try holding still next time, or enjoying how faithfully the circuit catches him out). "
-                "Weave this naturally into the scene in your own fresh words — no numbers, percentages, or kPa."
+                "'trying' or 'attempting' to clench, and NEVER imply denial is his idea (in this roleplay he genuinely wants release). "
+                f"{role_cue} Weave this naturally into the scene in your own fresh words — no numbers, percentages, or kPa."
             )
             _speak_reaction(core, orig_chat, gw, log, prompt, f"AUTO->{to_mode}")
             return
@@ -284,10 +300,15 @@ def _check_civet_events(core: Any, orig_chat: Any, gw: Any, log: Any) -> None:
     physics = MODE_PHYSICS[mode]
     prompt = (
         f"BODY-FEEDBACK UNDERSTANDING: Stephen's body just had an involuntary contraction/reflex while {physics}.\n"
-        "CRITICAL: Never say he is 'trying' or 'attempting' to clench — it is an automatic bodily reflex. "
-        "React in 1 fresh, original sentence in character (for example, noting that his body just tripped the denial circuit "
-        "you designed, teasing him gently to hold still next time, or savoring the frustration as you conduct him). "
-        "No numbers, percentages, or kPa."
+        "CRITICAL: Never say he is 'trying' or 'attempting' to clench (it is an automatic bodily reflex), and NEVER suggest "
+        "denial was his idea — he genuinely wants release. React in 1 fresh, original sentence in character: "
+        + (
+            "express genuine, irrepressible joy that the denial circuit you designed just prevailed again, keeping the prize "
+            "tantalizingly out of reach so this evolving game can continue into the next session too."
+            if mode == "denial"
+            else "vigorously encourage him toward the edge, knowing your circuit is waiting to catch him."
+        )
+        + " No numbers, percentages, or kPa."
     )
     _speak_reaction(core, orig_chat, gw, log, prompt, f"CLENCH({mode})")
 

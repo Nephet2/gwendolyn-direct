@@ -322,6 +322,7 @@ def _extract_inline_json_tools(
         out.append(s[i])
         i += 1
     cleaned = "".join(out)
+    # Strip markdown or plain-text Vector parameter dumps (e.g. **Symphony Mix:** Velvet Drift, **Vector Texture:** Smooth, **Vector Passage:** ...)
     cleaned = re.sub(
         r"(?im)(?:^|\s)\*{0,2}(?:Symphony\s+Mix|Bottom\s+Spatial|Primary\s+Spatial|Secondary\s+Pulse|Pulse[- ]?width\s+Shift|Vector\s+[A-Za-z0-9_ -]+)\s*:\*{0,2}[^\n]*",
         "",
@@ -395,6 +396,7 @@ def install(gw: Any, log: Any = print) -> None:
 
     def _dual_ollama_chat(self, messages, tools=None, phase="", *args, **kwargs):
         cfg = getattr(self, "cfg", None)
+        sync_voices_from_cfg(cfg)
         mode = active_mode(cfg)
         if mode != "Off" and phase != "dual-voice-bounce" and isinstance(messages, list) and messages:
             with _LOCK:

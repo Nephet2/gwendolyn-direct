@@ -1,9 +1,9 @@
 """Gwendolyn 3-Mode Traffic-Light Movement Game (proactively narrating Vector's Funscript Auto-Plan).
 
-3 clean modes (all centered on 85% baseline):
-  - punish_motion : 🔴 RED LIGHT   — Hold Still (85% with heartbeat shelf -> sharp drop to 65%)
-  - neutral       : 🟡 AMBER       — Steady Baseline (85% flat)
-  - thrust_reward : 🟢 GREEN LIGHT — Thrust Reward (85% -> 100% synced to live L0 funscript rhythm!)
+3 clean modes (all centered on 80% baseline):
+  - punish_motion : 🔴 RED LIGHT   — Hold Still (80% with heartbeat shelf -> sharp drop to 60%)
+  - neutral       : 🟡 AMBER       — Steady Baseline (80% flat)
+  - thrust_reward : 🟢 GREEN LIGHT — Thrust Reward (80% -> 100% synced to live L0 funscript rhythm!)
 
 Vector's MovementConductor owns the deterministic timing & funscript analysis; a 2.5 s
 background poller here immediately triggers Gwendolyn to announce every Auto-Plan switch
@@ -61,9 +61,9 @@ USER_AMBER_RE = re.compile(r"\b(?:amber\s+light|motion\s+(?:normal|neutral|flat|
 
 SYSTEM_VOCAB_NOTE = (
     "[Traffic-Light Movement Game (3 Modes)]:\n"
-    "  - RED LIGHT ([motion:punish_motion]): Hold Still — 85% still, sharp drop to 65% on any voluntary movement.\n"
-    "  - AMBER ([motion:neutral]): Steady 85% flat baseline — catch your breath.\n"
-    "  - GREEN LIGHT ([motion:thrust_reward]): Thrust Reward — 85% to 100% synced to the funscript L0 rhythm (only during Civet Escalate/Neutral)."
+    "  - RED LIGHT ([motion:punish_motion]): Hold Still — 80% still, sharp drop to 60% on any voluntary movement.\n"
+    "  - AMBER ([motion:neutral]): Steady 80% flat baseline — catch your breath.\n"
+    "  - GREEN LIGHT ([motion:thrust_reward]): Thrust Reward — 80% to 100% synced to the funscript L0 rhythm (only during Civet Escalate/Neutral)."
 )
 
 
@@ -120,9 +120,17 @@ def _extract_reply_text(raw: Any) -> str:
 
 def format_live_motion_cue(state: dict[str, Any]) -> str:
     paw = (state or {}).get("pawprints") or {}
+    rs = (state or {}).get("restim_sensors") or {}
+    imu = rs.get("imu") or {}
     mc = (state or {}).get("motion_control") or {}
     cond = (state or {}).get("movement_conductor") or {}
-    if not paw.get("fresh") or str(mc.get("drive_mode") or "movement") != "movement":
+    has_paw = bool(paw.get("fresh"))
+    has_imu = bool(imu.get("fresh"))
+    if not has_paw and not has_imu:
+        return ""
+    if has_paw and not has_imu and str(mc.get("drive_mode") or "movement") != "movement":
+        return ""
+    if not (cond.get("auto_plan_enabled") or mc.get("enabled") or rs.get("imu_vol_enabled")):
         return ""
     mode = str(mc.get("motion_mode") or "neutral")
     if mode == "thrust_reward":
@@ -146,13 +154,15 @@ def format_live_motion_cue(state: dict[str, Any]) -> str:
                 f"[GREEN LIGHT — THRUST REWARD: LOCKED ON BEAT ({s_pct}%)] "
                 f"He is matching your {t_hz:.1f} Hz rhythm and earning the full 100% surge — reward him with knowing approval!"
             )
-        return "[GREEN LIGHT — THRUST REWARD (85%->100%)] Dare him to match the rhythm for the full surge."
+        return "[GREEN LIGHT — THRUST REWARD (80%->100%)] Dare him to match the rhythm for the full surge."
     if mode == "punish_motion":
         pm = paw.get("motion") or {}
         st = str(pm.get("state") or "still")
-        if st in ("shifting", "moving", "vigorous"):
-            return "[RED LIGHT — HOLD STILL (85%->65%)] He fidgeted and dropped to 65% — coolly remind him that moving is counterproductive!"
-        return "[RED LIGHT — HOLD STILL (85%->65%)] He is holding still — keep him frozen on edge."
+        imu_vel = float(imu.get("velocity_mm_s") or 0.0) if has_imu else 0.0
+        moving = (has_paw and st in ("shifting", "moving", "vigorous")) or (has_imu and imu_vel >= 14.0)
+        if moving:
+            return "[RED LIGHT — HOLD STILL (80%->60%)] He fidgeted and dropped to 60% — coolly remind him that moving is counterproductive!"
+        return "[RED LIGHT — HOLD STILL (80%->60%)] He is holding still — keep him frozen on edge."
     return ""
 
 
@@ -252,7 +262,11 @@ def _start_poller(core: Any, orig_chat: Any, gw: Any, log: Any) -> None:
                 cond = st.get("movement_conductor") or {}
                 mc = st.get("motion_control") or {}
                 paw = st.get("pawprints") or {}
-                if not paw.get("fresh") or not mc.get("enabled"):
+                rs = st.get("restim_sensors") or {}
+                imu = rs.get("imu") or {}
+                has_sensor = bool(paw.get("fresh") or imu.get("fresh"))
+                game_active = bool(cond.get("auto_plan_enabled") or mc.get("enabled") or rs.get("imu_vol_enabled"))
+                if not has_sensor or not game_active:
                     continue
                 now = time.monotonic()
 

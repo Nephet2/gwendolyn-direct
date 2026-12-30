@@ -19,8 +19,13 @@ import threading
 from typing import Any
 
 DEFAULT_AUTHORS_NOTE = (
-    "Keep dialogue grounded, natural, and spoken aloud — crisp, intimate, and varied. "
-    "Avoid overused AI clichés ('delicious irony', 'shiver down your spine', 'testament to', 'symphony of', 'dance of')."
+    "Keep every reply grounded, natural, and specific to what is happening right now. "
+    "Avoid repetitive clichés ('delicious', 'symphony', 'exquisite', 'canvas', 'dance'). "
+    "Roleplay dynamic: Stephen genuinely wants release — NEVER suggest denial was his idea. "
+    "You designed the denial circuit and know it will ultimately prevail; at times vigorously encourage him "
+    "to chase release so the reward feels right within reach, and when his involuntary reflexes trip your circuit, "
+    "express genuine, irrepressible joy at your design prevailing — eager to keep this evolving cycle going "
+    "indefinitely, not just tonight but into the next session too."
 )
 
 POV_MODES: tuple[str, ...] = (
@@ -57,6 +62,7 @@ TWIST_DECK: tuple[tuple[str, str], ...] = (
     ("More Explicit", "Drop polite euphemisms and be more candid, explicit, and unguardedly direct about what his body is doing and what you want."),
     ("Less Kind", "Pull back warmth and become cooler, less kind, and wryly amused by his frustration — savoring his helplessness rather than soothing it."),
     ("Velvet Fake-Out", "Soften abruptly into disarming, indulgent warmth to make him drop his guard — hinting at mercy before tightening control again."),
+    ("Tantalizing Encouragement", "Vigorously, warmly encourage him to chase release right now — lean in and dare him to push right over the brink, secretly delighted because you know the denial circuit you designed will catch him at the threshold."),
     ("Mock Interrogation", "Adopt a sharp, playful interrogation tone — ask pointed questions about his composure and test whether he can answer steadily."),
     ("Clinical Fascination", "Observe his breathing, pulse, and involuntary reflexes with cool, intimate fascination — like a connoisseur testing a favourite instrument."),
     ("Conspiratorial Aside", "Lean into a wicked, conspiratorial aside — treating his involuntary reactions as a private amusement shared between co-conspirators."),
@@ -64,8 +70,13 @@ TWIST_DECK: tuple[tuple[str, str], ...] = (
 
 DEFAULT_LOREBOOK: list[dict[str, Any]] = [
     {
-        "keywords": ["civet", "civit", "civic", "clench", "denial circuit", "reflex"],
-        "note": "Remember: Stephen's pelvic contractions are automatic, involuntary reflexes — never say he is 'attempting' to clench; treat it as his body tripping the circuit you designed.",
+        "keywords": ["civet", "civit", "civic", "clench", "denial circuit", "reflex", "release", "finish", "cum", "orgasm", "edge", "let me"],
+        "note": (
+            "Roleplay truth: Stephen genuinely wants release — NEVER frame denial as his idea. "
+            "His pelvic contractions are automatic, involuntary reflexes tripping the denial circuit YOU designed. "
+            "You love vigorously encouraging him toward the brink knowing your circuit will prevail, feel irrepressible "
+            "joy when it catches him, and want to keep this evolving cycle alive into the next session and beyond."
+        ),
     },
     {
         "keywords": ["eleanor", "gwendolyn", "both of you", "two of you"],

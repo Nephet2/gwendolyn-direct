@@ -50,10 +50,15 @@ MOVEMENT_GAMES = (
 )
 TTS_BACKENDS = ("kokoro", "chatterbox", "f5", "voicestudio")
 CIVET_SENSOR_MODES = (("clench", "Clench"), ("swell", "Balloon (Swell)"))
+HARDWARE_SETUPS = ("Electrodes", "VacuGlide + bottom electrode", "VacuGlide only")
 DEFAULT_AUTHORS_NOTE = (
     "Keep every reply grounded, natural, and specific to what is happening right now. "
     "Avoid repetitive clichés ('delicious', 'symphony', 'exquisite', 'canvas', 'dance'). "
-    "Treat involuntary pelvic clenches as automatic bodily reflexes tripping the circuit you designed."
+    "Roleplay dynamic: the user genuinely wants release — NEVER suggest denial was their idea. "
+    "You designed the denial circuit and know it will ultimately prevail; at times vigorously encourage them "
+    "to chase release so the reward feels right within reach, and when involuntary reflexes trip your circuit, "
+    "express genuine, irrepressible joy at your design prevailing — eager to keep this evolving cycle going "
+    "indefinitely, not just tonight but into the next session too."
 )
 
 
@@ -101,6 +106,24 @@ def _save_config(updates: dict) -> dict:
     cfg.update(updates)
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return cfg
+
+
+def _read_session_hardware() -> str:
+    try:
+        v = str(json.loads(PROFILE_PATH.read_text(encoding="utf-8-sig")).get("session_hardware") or "").strip()
+        if v in HARDWARE_SETUPS:
+            return v
+    except Exception:
+        pass
+    return HARDWARE_SETUPS[0]
+
+
+def _write_session_hardware(val: str) -> None:
+    if val not in HARDWARE_SETUPS or not PROFILE_PATH.is_file():
+        return
+    data = json.loads(PROFILE_PATH.read_text(encoding="utf-8-sig"))
+    data["session_hardware"] = val
+    PROFILE_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def _http_json(url: str, payload: dict | None = None, timeout: float = 1.5) -> dict:
@@ -295,7 +318,26 @@ class GwendolynStudioApp:
             "dual_voice_voice1": v1,
             "dual_voice_voice2": v2,
         })
-        self.cast_status_var.set("Saved cast & voices ✓")
+        pushed = False
+        try:
+            _http_json(
+                f"{self._gwen_bridge}/action",
+                {
+                    "action": "dual_voice_cast",
+                    "value": {
+                        "dual_voice_mode": self.dual_mode_var.get(),
+                        "dual_voice_slot1": k1,
+                        "dual_voice_slot2": k2,
+                        "dual_voice_voice1": v1,
+                        "dual_voice_voice2": v2,
+                    },
+                },
+                timeout=0.6,
+            )
+            pushed = True
+        except Exception:
+            pass
+        self.cast_status_var.set("Saved & pushed live ✓" if pushed else "Saved cast & voices ✓")
         self._update_summary()
 
     # ---------------- TAB 2: SCENARIO & ARC ----------------
@@ -381,11 +423,17 @@ class GwendolynStudioApp:
         ttk.Combobox(r_tts, textvariable=self.tts_var, values=TTS_BACKENDS, state="readonly", width=22).pack(side="left")
 
         r_civ = ttk.Frame(right, style="Card.TFrame")
-        r_civ.pack(fill="x", pady=(0, 14))
+        r_civ.pack(fill="x", pady=(0, 8))
         ttk.Label(r_civ, text="Civet Sensor Mode:", style="Card.TLabel", width=22).pack(side="left")
         cur_civ = str(self._cfg.get("civet_sensor_mode") or "clench").lower()
         self.civet_mode_var = tk.StringVar(value=next((lbl for k, lbl in CIVET_SENSOR_MODES if k == cur_civ), CIVET_SENSOR_MODES[0][1]))
         ttk.Combobox(r_civ, textvariable=self.civet_mode_var, values=[lbl for _, lbl in CIVET_SENSOR_MODES], state="readonly", width=22).pack(side="left")
+
+        r_hw = ttk.Frame(right, style="Card.TFrame")
+        r_hw.pack(fill="x", pady=(0, 14))
+        ttk.Label(r_hw, text="Electrode / Hardware:", style="Card.TLabel", width=22).pack(side="left")
+        self.hardware_setup_var = tk.StringVar(value=_read_session_hardware())
+        ttk.Combobox(r_hw, textvariable=self.hardware_setup_var, values=HARDWARE_SETUPS, state="readonly", width=22).pack(side="left")
 
         self.feature_bools: dict[str, tk.BooleanVar] = {}
         for key, label, default_val in (
@@ -419,6 +467,10 @@ class GwendolynStudioApp:
         for key, var in self.feature_bools.items():
             updates[key] = bool(var.get())
         self._cfg = _save_config(updates)
+        try:
+            _write_session_hardware(self.hardware_setup_var.get())
+        except Exception:
+            pass
         pushed = False
         try:
             _http_json(f"{self._gwen_bridge}/action", {"action": "narration_density", "value": updates["narration_density"]}, timeout=0.6)
