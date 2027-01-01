@@ -70,6 +70,8 @@ PERSIST_KEYS = frozenset({
     'video_vision_enabled',
     'video_vision_cache_dir',
     'mpc_port',
+    'silent_conductor_mode',
+    'audio_trance_vector_cues',
 })
 
 

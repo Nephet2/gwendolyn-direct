@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 import urllib.request
 import webbrowser
 
@@ -486,6 +486,7 @@ class GwendolynStudioApp:
             ("prompt_diet_enabled", "Prompt Diet (Faster 12B Turns & KV-Cache)", True),
             ("caption_overlay_enabled", "Real-Time Transparent Caption Overlay (Desktop)", False),
             ("binaural_bed_enabled", "Real-Time Binaural Audio Bed (Headphones)", False),
+            ("silent_conductor_mode", "Silent Conductor (Audio Trance / Stage Sync)", False),
             ("video_vision_enabled", "Video Vision (Pre-Analysed MPC-HC Sync)", False),
             ("dark_mode", "Dark Mode (Main Live Gwendolyn Window)", False),
         ):
@@ -505,6 +506,11 @@ class GwendolynStudioApp:
         r_ov.pack(fill="x", pady=(8, 0))
         tk.Button(r_ov, text="Edit overlay_captions.json", bg="#334155", fg="#e2e8f0", font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=3, cursor="hand2", command=self._open_overlay_captions).pack(side="left")
         tk.Button(r_ov, text="Test Overlay", bg="#0f766e", fg="#f8fafc", font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=3, cursor="hand2", command=self._test_caption_overlay).pack(side="left", padx=(6, 0))
+
+        r_tr = ttk.Frame(right, style="Card.TFrame")
+        r_tr.pack(fill="x", pady=(6, 0))
+        tk.Button(r_tr, text="Analyse Audio Trance…", bg="#0284c7", fg="#ffffff", font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=3, cursor="hand2", command=self._analyse_audio_trance).pack(side="left")
+        tk.Button(r_tr, text="Open /stage Spiral", bg="#4f46e5", fg="#ffffff", font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=3, cursor="hand2", command=lambda: webbrowser.open(f"{self._vector_base}/stage")).pack(side="left", padx=(6, 0))
 
         bar = ttk.Frame(outer, padding=(0, 12, 0, 0))
         bar.pack(fill="x")
@@ -565,6 +571,24 @@ class GwendolynStudioApp:
             self.features_status_var.set(f"Overlay test flashed: {txt!r} ✓")
         except Exception as exc:
             messagebox.showerror("Test Overlay", f"Overlay test failed:\n{exc}")
+
+    def _analyse_audio_trance(self) -> None:
+        audio_file = filedialog.askopenfilename(
+            parent=self.root,
+            title="Choose a hypno/ASMR audio track (.mp3, .m4a, .wav, .ogg, .flac)",
+            filetypes=[("Audio files", "*.mp3 *.m4a *.wav *.flac *.ogg *.opus *.aac"), ("All files", "*.*")],
+        )
+        if not audio_file:
+            return
+        venv_py = ROOT / ".venv" / "Scripts" / "python.exe"
+        py = str(venv_py) if venv_py.is_file() else sys.executable
+        script = ROOT / "tools" / "analyse_audio_trance.py"
+        if not script.is_file():
+            messagebox.showerror("Audio Trance", f"Analyser script not found:\n{script}")
+            return
+        cmd_line = f'/k ""{py}" -B "{script}" "{audio_file}""'
+        subprocess.Popen(["cmd.exe", "/c", "start", "Audio Trance Pre-Analyser", "cmd.exe", cmd_line], cwd=str(ROOT))
+        self.features_status_var.set("Started Audio Trance analysis + funscript synthesis ✓")
 
     def _save_session_features(self) -> None:
         civ_key = next((k for k, lbl in CIVET_SENSOR_MODES if lbl == self.civet_mode_var.get()), "clench")

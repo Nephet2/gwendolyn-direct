@@ -126,6 +126,8 @@ from binaural_bed import install as install_binaural_bed
 install_binaural_bed(gw, log=gw.log)
 from video_vision import install as install_video_vision
 install_video_vision(gw, root=ROOT, log=gw.log)
+from audio_trance_conductor import install as install_audio_trance
+install_audio_trance(gw, root=ROOT, log=gw.log)
 
 # Outermost safety guard: read-only / diagnostic / prohibited-change prompts never trigger fast-path tools.
 _wrapped_direct_action = gw.direct_vector_action

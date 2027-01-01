@@ -403,6 +403,28 @@ class _TransparentOverlayWorker:
 _WORKER = _TransparentOverlayWorker()
 
 
+def _mirror_to_vector_stage(entry: dict[str, Any]) -> None:
+    """Best-effort fire-and-forget mirror to Vector 1A's /stage web visualizer."""
+    def _post() -> None:
+        try:
+            import urllib.request
+            req = urllib.request.Request(
+                "http://127.0.0.1:11436/stage/control",
+                data=json.dumps({
+                    "text": entry["text"],
+                    "category": entry["category"],
+                    "color": entry["color"],
+                    "duration_s": entry["duration_s"],
+                }, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=0.35).close()
+        except Exception:
+            pass
+    threading.Thread(target=_post, daemon=True, name="StageFlashMirror").start()
+
+
 def flash(
     text: str,
     *,
@@ -424,6 +446,7 @@ def flash(
         _LATEST.update(entry)
     if show_ui and entry["text"]:
         _WORKER.flash(entry["text"], color=color, duration_s=duration_s, max_alpha=max_alpha)
+        _mirror_to_vector_stage(entry)
     return entry
 
 
