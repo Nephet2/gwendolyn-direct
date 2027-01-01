@@ -153,7 +153,7 @@ TEMPERAMENTS: tuple[Temperament, ...] = (
                 "Back to where you were, for now.",
                 "Back to your baseline. Keep your breathing steady.",
                 "There — back where you started. Stay attentive.",
-                "Back to your usual level. Enjoy the reprieve while it lasts.",
+                "Back to your usual level. I hope you enjoyed the reprieve.",
                 "Where you were before. Let the tension settle.",
                 "Back to your baseline now — poised and even.",
                 "Right back where we began. Notice the contrast.",

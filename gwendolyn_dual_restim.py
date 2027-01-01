@@ -14,7 +14,11 @@ CONTROLS = {
     "variation": ("vector_set_variation", "variation"),
     "top_focus": ("vector_set_top_focus", "top spatial"),
 }
-PRIMARY_LABELS = {"top_moving_focus": "Moving Focus", "top_depth_spread": "Depth Spread"}
+PRIMARY_LABELS = {
+    "top_moving_focus": "Moving Focus",
+    "top_depth_spread": "Depth Spread",
+    "top_split_stroke_cascade": "Split-Stroke Cascade",
+}
 
 
 def semantic_value(state, key):

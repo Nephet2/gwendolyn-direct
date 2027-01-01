@@ -15,7 +15,7 @@ Everything runs on your own PC.
 - The app, plus 44 feature patches in the order they were tested.
 - Personal configuration, memories, voices and logs are removed.
 
-What's new since v0.46: [RELEASE_NOTES_v0.50.md](RELEASE_NOTES_v0.50.md).
+What's new: [RELEASE_NOTES_v0.52.9-alpha1.md](RELEASE_NOTES_v0.52.9-alpha1.md) (Voice Exemplars & Full On pack, Narration Seeds, Prompt Diet / KV-Cache speedup, Real-Time Transparent Caption Overlay, and Stereo Binaural Audio Bed) · [RELEASE_NOTES_v0.50.md](RELEASE_NOTES_v0.50.md).
 
 ## What you need
 
@@ -46,6 +46,8 @@ All of these files are local and ignored by Git:
 | `private_lexicon.json` | Optional words: anatomy terms, your own sensation words, and how signals relate to language. It starts empty. |
 | `director_voices.json` | Her name, personality and default pacing. |
 | `config.json` | Model server, voice server, microphone and speaker. You can also change most of these in the app. |
+| `patches/voice_exemplars.json` & `patches/voice_exemplars_full_on.json` | User-editable spoken cadence & dramatic beat exemplars (Velvet default + opt-in Full On pack). Hot-reloads live; open from Gwendolyn Studio Tab 3. |
+| `patches/overlay_captions.json` & `patches/lorebook.json` | Real-time click-through desktop overlay flashes and keyword-triggered continuity lorebook (both hot-reload live from Studio Tab 3). |
 
 Over time she builds memories locally: continuity, narrative arcs, care notes and preferences. They are stored under `patches/session_features/` and beside the app, and they never leave your PC. Don't share these files or your logs. See [SECURITY.md](SECURITY.md).
 

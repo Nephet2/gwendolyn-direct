@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "description": "User-editable real-time transparent overlay captions for Gwendolyn + Vector. Hot-reloads live.",
+  "packs": {
+    "velvet": {
+      "warm_up": [
+        "EYES ON SCREEN",
+        "SETTLE IN",
+        "FOLLOW MY PACE",
+        "HANDS OFF THE WHEEL",
+        "ALL MINE TONIGHT"
+      ],
+      "heated": [
+        "STAY WITH IT",
+        "FEEL THAT CLIMB",
+        "DEEPER NOW",
+        "DON'T RUSH",
+        "LET IT BUILD",
+        "RIGHT THERE"
+      ],
+      "civet_denial": [
+        "CAUGHT YOU",
+        "NOT YET",
+        "DENIED",
+        "HOLD THE WIRE",
+        "MINE TO HOLD"
+      ],
+      "civet_escalate": [
+        "CLIMB HIGHER",
+        "CHASE IT",
+        "LEAN INTO IT",
+        "WARMER NOW"
+      ],
+      "civet_deescalate": [
+        "EASE BACK",
+        "SOFT LANDING",
+        "SETTLE DOWN"
+      ],
+      "vector_event": [
+        "FEEL THIS SHIFT",
+        "PAY ATTENTION",
+        "RIDE THE WAVE",
+        "HOLD COMPOSURE"
+      ]
+    },
+    "full_on": {
+      "warm_up": [
+        "EYES LOCKED",
+        "MIND QUIET",
+        "OBEY THE PACE",
+        "DROP DEEPER",
+        "WATCH AND LISTEN"
+      ],
+      "heated": [
+        "DEEPER NOW",
+        "SINK INTO IT",
+        "NO THOUGHTS",
+        "DON'T LOOK AWAY",
+        "HARDER • DEEPER",
+        "GIVE IN",
+        "MELT INTO IT"
+      ],
+      "civet_denial": [
+        "DENIED",
+        "CAUGHT YOU",
+        "NO RELEASE",
+        "STAY ACHING",
+        "RIGHT ON THE EDGE",
+        "NOT UNTIL I SAY"
+      ],
+      "civet_escalate": [
+        "CHASE THE EDGE",
+        "HARDER NOW",
+        "BUILD THE ACHE",
+        "PUSH CLOSER"
+      ],
+      "civet_deescalate": [
+        "COOL DOWN",
+        "DRIFT BACK",
+        "HOLD THE ACHE"
+      ],
+      "vector_event": [
+        "TAKE EVERY PULSE",
+        "DON'T LOOK AWAY",
+        "RIDE THE WIRE",
+        "OBEY"
+      ]
+    }
+  }
+}

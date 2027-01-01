@@ -89,6 +89,8 @@ OPTIONS = {  # the app's tool enums (gwendolyn_direct TOOLS), used when its sche
                                            'Top Sweep', 'Top Full'], 'top focus {}'),
     'vector_set_bottom_focus': ('bottom_focus', ['Prostate Focus', 'Anal Focus', 'Perineum Focus', 'Bottom Sweep',
                                                  'Bottom Full'], 'bottom focus {}'),
+    'vector_set_primary_spatial': ('primary_spatial', ['top_moving_focus', 'top_depth_spread',
+                                                       'top_split_stroke_cascade'], 'spatial pattern {}'),
     'vector_set_symphony_mix': ('symphony_mix', ['Balanced Classic', 'Contrary Motion', 'Call & Response',
                                                  'Anchored Groove', 'Velvet Drift', 'Kinetic Pulse'],
                                 'symphony mix {}'),

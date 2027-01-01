@@ -603,9 +603,9 @@ FORCED_RED = "That's long enough. I'm bringing the intensity down."
 RED_END_LINES = (
     RED_END,
     "There. Back where you started. Don't read anything into it.",
-    "Back to your usual. Enjoy the reprieve while it lasts.",
+    "Back to your usual. I hope you enjoyed the reprieve.",
     "That's you back where you began. I wouldn't get comfortable.",
-    "Back where we started. Consider it a breather, not a pardon.",
+    "Back where we started. The breather is over, darling.",
     "Where you were before. For now, anyway.",
     "Back to normal, or what passes for it tonight.",
     "There, back where you started. Try to look grateful.",

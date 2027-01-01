@@ -11,6 +11,7 @@ Zero external dependencies (Python standard library + Tkinter); zero VRAM until 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -42,6 +43,22 @@ DENSITY_LEVELS = ("Quiet", "Balanced", "High", "Continuous")
 DUAL_MODES = ("Alternate + Bounce", "Eleanor + Chime-in", "Alternate Only", "Off")
 POV_MODES = ("1st Person (Direct)", "Playful Mix", "3rd Person (Narrator)", "Overheard Conspiracy")
 TWIST_LEVELS = ("Off", "Subtle", "Dynamic", "Wild")
+EXEMPLAR_MODES = (
+    ("dynamic", "Dynamic (Heated turns)"),
+    ("always", "Always On (From Turn 1)"),
+    ("off", "Off"),
+)
+EXEMPLAR_PACKS = (
+    ("velvet", "Velvet (Default)"),
+    ("full_on", "Full On (Explicit / Hypnotic)"),
+)
+BINAURAL_LEVELS = (
+    (-36.0, "-36 dB (Whisper)"),
+    (-30.0, "-30 dB (Very Soft)"),
+    (-24.0, "-24 dB (Subtle)"),
+    (-18.0, "-18 dB (Balanced)"),
+    (-12.0, "-12 dB (Strong)"),
+)
 MOVEMENT_GAMES = (
     "Off (No Movement Game)",
     "Traffic-Light (Red / Amber / Green)",
@@ -393,10 +410,30 @@ class GwendolynStudioApp:
         ttk.Combobox(r_pov, textvariable=self.pov_var, values=POV_MODES, state="readonly", width=22).pack(side="left")
 
         r_tw = ttk.Frame(left, style="Card.TFrame")
-        r_tw.pack(fill="x", pady=(0, 8))
+        r_tw.pack(fill="x", pady=(0, 6))
         ttk.Label(r_tw, text="Personality Drift (Twists):", style="Card.TLabel", width=24).pack(side="left")
         self.twist_var = tk.StringVar(value=str(self._cfg.get("twist_intensity") or "Subtle"))
         ttk.Combobox(r_tw, textvariable=self.twist_var, values=TWIST_LEVELS, state="readonly", width=22).pack(side="left")
+
+        r_ex = ttk.Frame(left, style="Card.TFrame")
+        r_ex.pack(fill="x", pady=(0, 4))
+        ttk.Label(r_ex, text="Voice Exemplars:", style="Card.TLabel", width=24).pack(side="left")
+        cur_ex_mode = str(self._cfg.get("voice_exemplars_mode") or "dynamic").strip().lower()
+        self.exemplar_mode_var = tk.StringVar(
+            value=next((lbl for k, lbl in EXEMPLAR_MODES if k == cur_ex_mode), EXEMPLAR_MODES[0][1])
+        )
+        ttk.Combobox(r_ex, textvariable=self.exemplar_mode_var, values=[lbl for _, lbl in EXEMPLAR_MODES], state="readonly", width=22).pack(side="left")
+        tk.Button(r_ex, text="Edit Exemplars JSON", bg="#334155", fg="#e2e8f0", font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=3, cursor="hand2", command=self._open_voice_exemplars).pack(side="left", padx=(8, 0))
+
+        r_pk = ttk.Frame(left, style="Card.TFrame")
+        r_pk.pack(fill="x", pady=(0, 2))
+        ttk.Label(r_pk, text="Exemplar Pack:", style="Card.TLabel", width=24).pack(side="left")
+        cur_pk = str(self._cfg.get("voice_exemplars_pack") or "velvet").strip().lower()
+        self.exemplar_pack_var = tk.StringVar(
+            value=next((lbl for k, lbl in EXEMPLAR_PACKS if k == cur_pk), EXEMPLAR_PACKS[0][1])
+        )
+        ttk.Combobox(r_pk, textvariable=self.exemplar_pack_var, values=[lbl for _, lbl in EXEMPLAR_PACKS], state="readonly", width=26).pack(side="left")
+        ttk.Label(left, text="Hot-reloads live — add your own spoken cadence lines per heat tier to shape Gwendolyn's rhythm.", style="Muted.TLabel", wraplength=460).pack(anchor="w", pady=(0, 6))
 
         r_mg = ttk.Frame(left, style="Card.TFrame")
         r_mg.pack(fill="x", pady=(0, 12))
@@ -408,11 +445,16 @@ class GwendolynStudioApp:
         tk.Checkbutton(left, text="Enable Depth-2 Author's Note & Anti-Slop Steering", variable=self.an_enabled_var, bg="#1e293b", fg="#f1f5f9", selectcolor="#0f172a", activebackground="#1e293b", activeforeground="#f1f5f9", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(4, 2))
         ttk.Label(left, text="Injected 2 turns from the bottom of every reply to steer tone and prevent repetitive clichés.", style="Muted.TLabel", wraplength=460).pack(anchor="w", pady=(0, 6))
 
-        self.an_text = tk.Text(left, height=8, bg="#0b1220", fg="#f1f5f9", insertbackground="white", font=("Segoe UI", 9), relief="flat", wrap="word", padx=8, pady=6)
+        self.an_text = tk.Text(left, height=7, bg="#0b1220", fg="#f1f5f9", insertbackground="white", font=("Segoe UI", 9), relief="flat", wrap="word", padx=8, pady=6)
         self.an_text.pack(fill="both", expand=True)
         self.an_text.insert("1.0", str(self._cfg.get("authors_note_text") or "").strip() or DEFAULT_AUTHORS_NOTE)
 
-        right = ttk.Frame(cols, style="Card.TFrame", padding=14)
+        r_lore = ttk.Frame(left, style="Card.TFrame")
+        r_lore.pack(fill="x", pady=(6, 0))
+        tk.Button(r_lore, text="Edit lorebook.json", bg="#334155", fg="#e2e8f0", font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=3, cursor="hand2", command=self._open_lorebook).pack(side="left")
+        ttk.Label(r_lore, text="Keyword-triggered continuity notes — edits reload live.", style="Muted.TLabel").pack(side="left", padx=(8, 0))
+
+        right = ttk.Frame(cols, style="Card.TFrame", padding=12)
         right.pack(side="left", fill="both", expand=True)
         ttk.Label(right, text="Voice Backend, Sensors & Director", background="#1e293b", foreground="#38bdf8", font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(0, 10))
 
@@ -441,10 +483,26 @@ class GwendolynStudioApp:
             ("tts_enabled", "Voice Output Enabled (TTS)", True),
             ("compact_prompt_mode", "Compact Prompt Mode (Lower VRAM / Faster)", False),
             ("director_personality_profile", "Use Personality Profile (director_profile.json)", True),
+            ("prompt_diet_enabled", "Prompt Diet (Faster 12B Turns & KV-Cache)", True),
+            ("caption_overlay_enabled", "Real-Time Transparent Caption Overlay (Desktop)", False),
+            ("binaural_bed_enabled", "Real-Time Binaural Audio Bed (Headphones)", False),
         ):
             var = tk.BooleanVar(value=bool(self._cfg.get(key, default_val)))
             self.feature_bools[key] = var
-            tk.Checkbutton(right, text=label, variable=var, bg="#1e293b", fg="#e2e8f0", selectcolor="#0f172a", activebackground="#1e293b", activeforeground="#ffffff", font=("Segoe UI", 10), pady=4).pack(anchor="w")
+            tk.Checkbutton(right, text=label, variable=var, bg="#1e293b", fg="#e2e8f0", selectcolor="#0f172a", activebackground="#1e293b", activeforeground="#ffffff", font=("Segoe UI", 9), pady=2).pack(anchor="w")
+
+        r_bin = ttk.Frame(right, style="Card.TFrame")
+        r_bin.pack(fill="x", pady=(6, 0))
+        ttk.Label(r_bin, text="Binaural Level:", style="Card.TLabel", width=15).pack(side="left")
+        cur_db = float(self._cfg.get("binaural_bed_level_db", -18.0))
+        cur_db_lbl = min(BINAURAL_LEVELS, key=lambda item: abs(item[0] - cur_db))[1]
+        self.binaural_level_var = tk.StringVar(value=cur_db_lbl)
+        ttk.Combobox(r_bin, textvariable=self.binaural_level_var, values=[lbl for _, lbl in BINAURAL_LEVELS], state="readonly", width=18).pack(side="left")
+
+        r_ov = ttk.Frame(right, style="Card.TFrame")
+        r_ov.pack(fill="x", pady=(8, 0))
+        tk.Button(r_ov, text="Edit overlay_captions.json", bg="#334155", fg="#e2e8f0", font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=3, cursor="hand2", command=self._open_overlay_captions).pack(side="left")
+        tk.Button(r_ov, text="Test Overlay", bg="#0f766e", fg="#f8fafc", font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=3, cursor="hand2", command=self._test_caption_overlay).pack(side="left", padx=(6, 0))
 
         bar = ttk.Frame(outer, padding=(0, 12, 0, 0))
         bar.pack(fill="x")
@@ -452,12 +510,72 @@ class GwendolynStudioApp:
         self.features_status_var = tk.StringVar(value="")
         ttk.Label(bar, textvariable=self.features_status_var, foreground="#34d399").pack(side="left", padx=14)
 
+    def _open_voice_exemplars(self) -> None:
+        pk = next((k for k, lbl in EXEMPLAR_PACKS if lbl == self.exemplar_pack_var.get()), "velvet")
+        fname = "voice_exemplars_full_on.json" if pk == "full_on" else "voice_exemplars.json"
+        path = ROOT / "patches" / fname
+        if not path.is_file():
+            try:
+                import authors_note as _an
+                path.write_text(json.dumps(_an.load_voice_exemplars(ROOT / "patches", pack=pk), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            except Exception as exc:
+                messagebox.showerror("Voice Exemplars", f"Could not create {fname}:\n{exc}")
+                return
+        try:
+            os.startfile(str(path))
+        except Exception as exc:
+            messagebox.showinfo("Voice Exemplars", f"Edit this file directly (hot-reloads live):\n{path}\n\n({exc})")
+
+    def _open_lorebook(self) -> None:
+        path = ROOT / "patches" / "lorebook.json"
+        if not path.is_file():
+            try:
+                import authors_note as _an
+                path.write_text(json.dumps(list(_an.DEFAULT_LOREBOOK), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            except Exception as exc:
+                messagebox.showerror("Lorebook", f"Could not create lorebook.json:\n{exc}")
+                return
+        try:
+            os.startfile(str(path))
+        except Exception as exc:
+            messagebox.showinfo("Lorebook", f"Edit this file directly (hot-reloads live):\n{path}\n\n({exc})")
+
+    def _open_overlay_captions(self) -> None:
+        path = ROOT / "patches" / "overlay_captions.json"
+        if not path.is_file():
+            try:
+                import caption_overlay as _co
+                path.write_text(json.dumps(_co.load_overlay_captions(ROOT / "patches"), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            except Exception as exc:
+                messagebox.showerror("Overlay Captions", f"Could not create overlay_captions.json:\n{exc}")
+                return
+        try:
+            os.startfile(str(path))
+        except Exception as exc:
+            messagebox.showinfo("Overlay Captions", f"Edit this file directly (hot-reloads live):\n{path}\n\n({exc})")
+
+    def _test_caption_overlay(self) -> None:
+        try:
+            import caption_overlay as _co
+            pk = next((k for k, lbl in EXEMPLAR_PACKS if lbl == self.exemplar_pack_var.get()), "velvet")
+            txt = _co.pick_caption("civet_denial", pack=pk, root=ROOT / "patches") or "EYES ON SCREEN"
+            _co.flash(txt, category="civet_denial", duration_s=10.0, max_alpha=0.92, show_ui=True)
+            self.features_status_var.set(f"Overlay test flashed: {txt!r} ✓")
+        except Exception as exc:
+            messagebox.showerror("Test Overlay", f"Overlay test failed:\n{exc}")
+
     def _save_session_features(self) -> None:
         civ_key = next((k for k, lbl in CIVET_SENSOR_MODES if lbl == self.civet_mode_var.get()), "clench")
+        ex_mode_key = next((k for k, lbl in EXEMPLAR_MODES if lbl == self.exemplar_mode_var.get()), "dynamic")
+        ex_pack_key = next((k for k, lbl in EXEMPLAR_PACKS if lbl == self.exemplar_pack_var.get()), "velvet")
+        bin_db = next((db for db, lbl in BINAURAL_LEVELS if lbl == self.binaural_level_var.get()), -18.0)
         updates = {
             "narration_density": self.density_var.get(),
             "narrative_pov": self.pov_var.get(),
             "twist_intensity": self.twist_var.get(),
+            "voice_exemplars_mode": ex_mode_key,
+            "voice_exemplars_pack": ex_pack_key,
+            "binaural_bed_level_db": bin_db,
             "movement_game_mode": self.movement_game_var.get(),
             "authors_note_enabled": bool(self.an_enabled_var.get()),
             "authors_note_text": self.an_text.get("1.0", "end").strip(),

@@ -405,17 +405,9 @@ def install(gw: Any, log: Any = print) -> None:
             act_cue = _scenario_act_cue(self, sp)
             if act_cue:
                 cue = cue + "\n" + act_cue
-            patched = []
-            injected = False
-            for m in messages:
-                if not injected and isinstance(m, dict) and m.get("role") == "system":
-                    patched.append({**m, "content": str(m.get("content") or "") + "\n\n" + cue})
-                    injected = True
-                else:
-                    patched.append(m)
-            if not injected:
-                patched.insert(0, {"role": "system", "content": cue})
-            messages = patched
+            # Append as a trailing system message rather than mutating messages[0]
+            # so llama-server's KV-cache prefix stays intact across alternating turns.
+            messages = [*messages, {"role": "system", "content": cue}]
         res = orig_chat(self, messages, tools, phase=phase, *args, **kwargs)
         # Promote leaked inline JSON Vector commands into real tool_calls (so DommyMommy 12B drives Vector!)
         # and scrub them from spoken content, without touching native structured tool_calls.
@@ -474,12 +466,30 @@ def install(gw: Any, log: Any = print) -> None:
                         "content": f"{ctx}Your partner {lead_char['name']} just said: \"{lead_text}\"\n\nRespond warmly and conspiratorially now.",
                     },
                 ]
+                try:
+                    import authors_note as _an
+                    with _LOCK:
+                        recent_b = list(_STATE.get("recent_bounces") or ())
+                    b_note = _an.bounce_steering_note(
+                        cur_cfg,
+                        recent_b,
+                        lead_text=lead_text,
+                        history=getattr(core, "history", None),
+                    )
+                    if b_note:
+                        msgs.insert(1, {"role": "system", "content": b_note})
+                except Exception:
+                    pass
                 raw = orig_chat(core, msgs, None, phase="dual-voice-bounce")
                 reply = _clean_reply(raw, (other_char["name"], lead_char["name"]))
                 if not reply or len(reply) < 8:
                     return
                 if active_mode(getattr(core, "cfg", None)) not in ("Alternate + Bounce", "Eleanor + Chime-in"):
                     return
+                with _LOCK:
+                    rb = list(_STATE.get("recent_bounces") or ())
+                    rb.append(reply)
+                    _STATE["recent_bounces"] = rb[-6:]
                 display = f"[{other_char['name']}] {reply}"
                 try:
                     core.history.append({"role": "assistant", "content": display})

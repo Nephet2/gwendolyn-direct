@@ -1,13 +1,20 @@
 """Depth-Injected Author's Note, Anti-Slop, Narrative POV, Personality Drift Twists & Keyword Lorebook.
 
-Inspired by SillyTavern & Marinara's Spaghetti Recipe:
+Inspired by SillyTavern, Marinara's Spaghetti Recipe, and Cozplay v1:
 1. Depth-2 Author's Note: injects steering 2 messages from the end of chat history
-   — where 12B local models pay far stronger attention than the top of a long system prompt.
+   — where 12B local models pay far stronger attention than the top of a long system prompt,
+   while keeping the top prefix static for KV-cache reuse.
 2. Anti-Slop filter: nudges the model away from overused LLM roleplay clichés.
 3. Narrative POV selector: 1st Person (Direct) / Playful Mix / 3rd Person (Narrator) / Overheard Conspiracy.
 4. Personality Drift Twist Deck (Off / Subtle / Dynamic / Wild): injects repeatable,
    controlled unpredictability (darker, more assertive, more explicit, less kind, velvet fake-out, etc.).
 5. Keyword-Triggered Lorebook (`lorebook.json`): injects short continuity rules only when matched.
+6. Heat-Triggered Spoken Examples ("Examples Beat Lists"): injects 2 short temperament-matched
+   spoken samples only when the scene heats up, keeping calm turns lean.
+7. Anti-Folding Frame Anchor: keeps Gwendolyn's poise when Stephen pleads or pushes back in character
+   (never overriding real stop/pause/exit requests).
+8. Anti-Rut Cadence Pivot: detects repeated assistant openings, high turn-to-turn overlap, or retry
+   phases and nudges a genuinely fresh angle.
 """
 from __future__ import annotations
 
@@ -85,6 +92,401 @@ DEFAULT_LOREBOOK: list[dict[str, Any]] = [
 ]
 
 DEFAULT_DEPTH = 2  # messages from the end of history
+
+# --- Cozplay-inspired dynamic steering (zero tokens on calm/non-rut turns) ---
+_DENIAL_EDGE_RE = re.compile(
+    r"\b(?:edge|edging|brink|threshold|crest|clench\w*|denial|denial circuit|release|cum|orgasm|"
+    r"so close|too close|right there|almost there|can't hold|cant hold|going to|gonna|"
+    r"civhigh|reflex\w*)\b",
+    re.I,
+)
+_ESCALATION_RE = re.compile(
+    r"\b(?:harder|deeper|faster|more|intense|escalation|culmination|swell\w*|rising|climb\w*|"
+    r"eager|wanting|obey|tease|teasing|test\w*|mistress|slut|violation|punish\w*)\b",
+    re.I,
+)
+_AFTERGLOW_RE = re.compile(
+    r"\b(?:afterglow|cooldown|cool down|wind(?:ing)? down|finished|done for tonight|"
+    r"fantastic test|we'll finish there|settle back|soft landing)\b",
+    re.I,
+)
+_HEAT_KEYWORDS_RE = re.compile(
+    r"\b(?:edge|edging|brink|threshold|crest|clench\w*|denial|denial circuit|release|cum|orgasm|"
+    r"so close|too close|right there|almost there|can't hold|cant hold|going to|gonna|"
+    r"harder|deeper|more|intense|escalation|culmination|civhigh|reflex\w*)\b",
+    re.I,
+)
+_EXEMPLAR_CACHE_LOCK = threading.RLock()
+_EXEMPLAR_CACHE: dict[str, dict[str, Any]] = {}
+_EXEMPLAR_ROTATION: dict[str, Any] = {"last_beat": {}, "last_ex": {}, "seed_idx": -1}
+EXEMPLAR_MODES: tuple[str, ...] = ("dynamic", "always", "off")
+EXEMPLAR_PACKS: tuple[str, ...] = ("velvet", "full_on")
+
+# PMVDirector-inspired rotating narration seed intents (Command -> Question -> Reaction)
+# so real-time spoken turns vary naturally instead of monologuing in one register.
+NARRATION_SEED_INTENTS: tuple[tuple[str, str], ...] = (
+    (
+        "Command",
+        "Deliver a crisp, confident second-person directive or pacing cue — short, direct, and unmistakable in authority.",
+    ),
+    (
+        "Teasing Question",
+        "Ask one sharp, playful or intimate question that draws him in and makes him notice what his body or attention is doing right now.",
+    ),
+    (
+        "Sensory Reaction",
+        "React immediately with genuine relish to one concrete physical, biofeedback, or on-screen detail happening right now.",
+    ),
+)
+_REAL_STOP_RE = re.compile(
+    r"\b(?:stop|pause|halt|exit|quit|abort|red|safe\s*word|end(?: the)? session|"
+    r"back to normal|turn(?: it)? off|shut(?: it)? down)\b",
+    re.I,
+)
+_IN_CHAR_DONT_STOP_RE = re.compile(r"\b(?:don'?t|do not|never)\s+stop\b", re.I)
+_PUSHBACK_RE = re.compile(
+    r"\b(?:please|let me|come on|mercy|give me|just let|don'?t tease|stop teasing|"
+    r"too mean|cruel|unfair|i need|i want to (?:cum|finish|release)|can i (?:cum|finish|release))\b",
+    re.I,
+)
+_RETRY_PHASES = frozenset({"empty-response-retry", "grounding-rewrite", "noop-reroll"})
+_NON_SPOKEN_PHASES = frozenset({
+    "care", "signal-json-primary", "signal-json-repair", "signal-composer",
+    "signal-level-cue", "vector-still-game",
+})
+
+# Short spoken-cadence examples injected ONLY when scene heat is elevated.
+# Strictly aligned with Stephen's tested voice_style rules (no 'breathe', no 'stay still',
+# warm/amused/desirous/grounded).
+HEAT_VOICE_EXAMPLES: dict[str, tuple[str, str]] = {
+    "warm_intimate": (
+        "Oh, darling, I can feel how close you're skating to the edge — and I love watching you want it this badly. Let me keep you right in that warm sweet spot a little longer.",
+        "Listen to you, my pet — every little twitch tells me how good that feels. Don't rush past the best part when I'm enjoying you this much.",
+    ),
+    "playful_witty": (
+        "Oh, nice try, darling — you really thought you could sneak right past my circuit? I'm having far too much fun watching you chase it to let you off that easily.",
+        "Look how eager you are already, my pet. Tell me honestly — did you think I wouldn't notice that little jump?",
+    ),
+    "composed_commanding": (
+        "Right there, darling — I love seeing how badly you want it, and I love holding the pace even more. Stay with what I'm giving you and let me decide when it climbs.",
+        "I heard that, my pet — and no, I'm not letting you hurry past this crest. You're right where I want you, and I'm enjoying every second of it.",
+    ),
+    "strict_distant": (
+        "Not so fast, darling — your body gave you away a full second ago. You'll take the pace I set, and we both know how much I enjoy keeping you right on that wire.",
+        "Pleading already? That only confirms the circuit is doing its work — and I have no intention of cutting this short.",
+    ),
+    "default": (
+        "Oh, darling, I love how badly you want it right now — every little flicker tells me I've got you right on the wire. Let me enjoy keeping you there a moment longer.",
+        "So close, my pet, and you felt it catch you right on cue, didn't you? I'm having far too much fun to rush you past this.",
+    ),
+}
+
+ANTI_FOLDING_NOTE = (
+    "[Hold Frame]: He is pleading or pushing back in character — enjoy it, stay warm or amused in your "
+    "own voice, and hold your stance rather than folding or apologising. Real stop, pause, or exit "
+    "requests still take immediate precedence."
+)
+
+_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "have",
+    "i", "if", "in", "is", "it", "its", "just", "me", "my", "no", "not", "of", "oh",
+    "on", "or", "so", "that", "the", "this", "to", "too", "we", "with", "you", "your",
+})
+
+
+def normalize_exemplar_pack(value: Any) -> str:
+    low = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if low in ("full_on", "fullon", "explicit", "nsfw", "hypnotic"):
+        return "full_on"
+    return "velvet"
+
+
+def _exemplars_path(root: Path | None = None, pack: str = "velvet") -> Path:
+    base = root if root is not None else Path(__file__).resolve().parent
+    pk = normalize_exemplar_pack(pack)
+    if pk == "full_on":
+        return base / "voice_exemplars_full_on.json"
+    return base / "voice_exemplars.json"
+
+
+def load_voice_exemplars(root: Path | None = None, pack: str = "velvet") -> dict[str, Any]:
+    """Load user-editable voice_exemplars[_full_on].json with mtime hot-reload and safe fallback."""
+    path = _exemplars_path(root, pack=pack)
+    key = str(path)
+    try:
+        if path.is_file():
+            mtime = path.stat().st_mtime
+            with _EXEMPLAR_CACHE_LOCK:
+                cached = _EXEMPLAR_CACHE.get(key)
+                if cached and cached["mtime"] == mtime and isinstance(cached["data"], dict):
+                    return cached["data"]
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
+            if isinstance(raw, dict) and isinstance(raw.get("tiers"), dict):
+                with _EXEMPLAR_CACHE_LOCK:
+                    _EXEMPLAR_CACHE[key] = {"mtime": mtime, "data": raw}
+                return raw
+    except Exception:
+        pass
+    # Safe built-in fallback
+    return {
+        "version": 1,
+        "tiers": {
+            "denial_edge": {
+                "label": "Edge & Denial",
+                "beats": [],
+                "exemplars": {k: list(v) for k, v in HEAT_VOICE_EXAMPLES.items()},
+            },
+            "escalation": {
+                "label": "Escalation",
+                "beats": [],
+                "exemplars": {k: list(v) for k, v in HEAT_VOICE_EXAMPLES.items()},
+            },
+        },
+    }
+
+
+def next_narration_seed_intent() -> tuple[str, str]:
+    """Cycle cleanly through Command -> Teasing Question -> Sensory Reaction."""
+    with _EXEMPLAR_CACHE_LOCK:
+        idx = (int(_EXEMPLAR_ROTATION.get("seed_idx", -1)) + 1) % len(NARRATION_SEED_INTENTS)
+        _EXEMPLAR_ROTATION["seed_idx"] = idx
+        return NARRATION_SEED_INTENTS[idx]
+
+
+def detect_heat_tier(messages: list[dict[str, Any]], *, scan_last: int = 4) -> str:
+    """Classify recent dialogue into 'afterglow' | 'denial_edge' | 'escalation' | 'warm_up'."""
+    if not isinstance(messages, list) or not messages:
+        return "warm_up"
+    recent = [
+        str(m.get("content") or "")
+        for m in messages[-scan_last:]
+        if isinstance(m, dict) and m.get("role") in ("user", "assistant")
+    ]
+    joined = " ".join(recent)
+    if not joined.strip():
+        return "warm_up"
+    last_user = next(
+        (str(m.get("content") or "") for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"),
+        "",
+    )
+    if last_user and _AFTERGLOW_RE.search(last_user):
+        return "afterglow"
+    if (last_user and _DENIAL_EDGE_RE.search(last_user)) or len(_DENIAL_EDGE_RE.findall(joined)) >= 2:
+        return "denial_edge"
+    if (last_user and _ESCALATION_RE.search(last_user)) or len(_ESCALATION_RE.findall(joined)) >= 2:
+        return "escalation"
+    if _AFTERGLOW_RE.search(joined):
+        return "afterglow"
+    return "warm_up"
+
+
+def detect_scene_heat(messages: list[dict[str, Any]], *, scan_last: int = 4) -> str:
+    """Return 'heated' when recent dialogue signals escalation/edge/denial, else 'calm'."""
+    tier = detect_heat_tier(messages, scan_last=scan_last)
+    return "heated" if tier in ("denial_edge", "escalation") else "calm"
+
+
+def pick_exemplars_and_beat(
+    tier: str,
+    temperament_key: str = "",
+    *,
+    root: Path | None = None,
+    pack: str = "velvet",
+    count: int = 2,
+    rng: Any = random,
+) -> tuple[str, str, list[str]]:
+    """Return (tier_label, beat_cue, [exemplar_lines]) with non-repeating rotation."""
+    pk = normalize_exemplar_pack(pack)
+    data = load_voice_exemplars(root, pack=pk)
+    tiers = data.get("tiers") if isinstance(data.get("tiers"), dict) else {}
+    t_key = str(tier or "denial_edge").strip().lower()
+    tier_obj = tiers.get(t_key) or tiers.get("denial_edge") or {}
+    label = str(tier_obj.get("label") or t_key.replace("_", " ").title()).strip()
+
+    beats = [str(b).strip() for b in (tier_obj.get("beats") or []) if str(b).strip()]
+    ex_map = tier_obj.get("exemplars") if isinstance(tier_obj.get("exemplars"), dict) else {}
+    temp = str(temperament_key or "").strip().lower()
+    pool = [str(x).strip() for x in (ex_map.get(temp) or ex_map.get("default") or HEAT_VOICE_EXAMPLES.get(temp) or HEAT_VOICE_EXAMPLES["default"]) if str(x).strip()]
+
+    beat = ""
+    chosen: list[str] = []
+    rot_key = f"{pk}:{t_key}:{temp or 'default'}"
+    with _EXEMPLAR_CACHE_LOCK:
+        if beats:
+            b_key = f"{pk}:{t_key}"
+            last_b = _EXEMPLAR_ROTATION["last_beat"].get(b_key, -1)
+            b_idxs = [i for i in range(len(beats)) if i != last_b] or list(range(len(beats)))
+            bi = rng.choice(b_idxs)
+            _EXEMPLAR_ROTATION["last_beat"][b_key] = bi
+            beat = beats[bi]
+        if pool:
+            k = max(1, min(int(count), len(pool)))
+            last_ex = set(_EXEMPLAR_ROTATION["last_ex"].get(rot_key) or ())
+            fresh = [i for i in range(len(pool)) if i not in last_ex]
+            if len(fresh) >= k:
+                picked = rng.sample(fresh, k)
+            else:
+                picked = list(fresh)
+                rem = [i for i in range(len(pool)) if i not in picked]
+                if rem:
+                    picked.extend(rng.sample(rem, min(k - len(picked), len(rem))))
+            _EXEMPLAR_ROTATION["last_ex"][rot_key] = picked
+            chosen = [pool[i] for i in picked]
+    return label, beat, chosen
+
+
+def voice_exemplar_block(
+    messages: list[dict[str, Any]],
+    cfg: dict[str, Any] | None = None,
+    *,
+    root: Path | None = None,
+    count: int = 2,
+    include_seed_intent: bool = True,
+    rng: Any = random,
+) -> str:
+    """Build the rotating Dramatic Beat + Narration Seed Intent + Spoken Cadence Reference block."""
+    c = cfg or {}
+    if not bool(c.get("heat_examples_enabled", True)):
+        return ""
+    mode = str(c.get("voice_exemplars_mode") or "dynamic").strip().lower()
+    if mode == "off":
+        return ""
+    tier = detect_heat_tier(messages)
+    if mode != "always" and tier == "warm_up":
+        return ""
+    temp_key = str(c.get("director_temperament") or "")
+    pack = normalize_exemplar_pack(c.get("voice_exemplars_pack") or "velvet")
+    label, beat, samples = pick_exemplars_and_beat(tier, temp_key, root=root, pack=pack, count=count, rng=rng)
+    if not beat and not samples:
+        return ""
+    lines = []
+    if beat:
+        lines.append(f"[Dramatic Beat — {label}]: {beat}")
+    if include_seed_intent and bool(c.get("narration_seeds_enabled", True)):
+        intent_name, intent_cue = next_narration_seed_intent()
+        lines.append(f"[Narration Seed — {intent_name}]: {intent_cue}")
+    if samples:
+        lines.append("[Spoken Cadence Reference — mirror this rhythm, confidence and intimacy; never copy verbatim]:")
+        for s in samples:
+            lines.append(f'- "{s}"')
+    return "\n".join(lines)
+
+
+def heat_examples_note(temperament_key: str = "") -> str:
+    """Return a compact 2-line spoken voice example block for heated turns."""
+    key = str(temperament_key or "").strip().lower()
+    samples = HEAT_VOICE_EXAMPLES.get(key) or HEAT_VOICE_EXAMPLES["default"]
+    return (
+        "[Spoken Cadence Reference — match the natural rhythm and warmth, never copy verbatim]:\n"
+        f'- "{samples[0]}"\n'
+        f'- "{samples[1]}"'
+    )
+
+
+def bounce_steering_note(
+    cfg: dict[str, Any] | None,
+    recent_bounces: list[str] | tuple[str, ...],
+    lead_text: str = "",
+    history: list[dict[str, Any]] | None = None,
+    *,
+    root: Path | None = None,
+    rng: Any = random,
+) -> str:
+    """Compact anti-rut + rotating cadence cue tailored for dual-voice-bounce turns."""
+    c = cfg or {}
+    parts: list[str] = []
+
+    if bool(c.get("anti_rut_enabled", True)):
+        seen_openers: list[str] = []
+        for raw in list(recent_bounces or [])[-4:]:
+            bg = _opening_bigram(raw)
+            first = bg.split()[0] if bg else ""
+            for cand in (bg, first):
+                if cand and cand not in seen_openers and (cand == bg or cand in ("such", "indeed", "oh")):
+                    seen_openers.append(cand)
+        # Always guard against the two signature bounce ruts observed in live sessions.
+        for default_guard in ("such", "you heard"):
+            if default_guard not in seen_openers:
+                seen_openers.append(default_guard)
+        guard_list = ", ".join(f"'{o}'" for o in seen_openers[:6])
+        parts.append(
+            f"[Bounce Anti-Rut]: Vary your opening — do NOT start with {guard_list}. "
+            "Avoid stock slop words ('delicious', 'exquisite', 'symphony'). "
+            "React directly to one concrete detail from what was just said or what is on screen."
+        )
+
+    probe_msgs: list[dict[str, Any]] = []
+    if isinstance(history, list):
+        probe_msgs.extend(history[-4:])
+    if lead_text:
+        probe_msgs.append({"role": "user", "content": str(lead_text)})
+    ex_block = voice_exemplar_block(probe_msgs, c, root=root, count=1, rng=rng)
+    if ex_block:
+        parts.append(ex_block)
+
+    return "\n".join(parts)
+
+
+def detect_pushback(messages: list[dict[str, Any]]) -> bool:
+    """True when the latest user turn is in-character pleading/pushback (never a real stop/pause/exit)."""
+    if not isinstance(messages, list) or not messages:
+        return False
+    last_user = next(
+        (str(m.get("content") or "").strip() for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"),
+        "",
+    )
+    if not last_user:
+        return False
+    # Strip benign in-character "don't stop" before checking for real stop/pause commands.
+    scrubbed = _IN_CHAR_DONT_STOP_RE.sub("", last_user)
+    if _REAL_STOP_RE.search(scrubbed):
+        return False
+    return bool(_PUSHBACK_RE.search(last_user) or _IN_CHAR_DONT_STOP_RE.search(last_user))
+
+
+def _content_words(text: str) -> set[str]:
+    words = re.findall(r"[a-z']+", str(text or "").lower())
+    return {w for w in words if len(w) > 2 and w not in _STOPWORDS}
+
+
+def _opening_bigram(text: str) -> str:
+    words = re.findall(r"[a-z']+", str(text or "").lower())
+    return " ".join(words[:2]) if len(words) >= 2 else (words[0] if words else "")
+
+
+def detect_cadence_rut(messages: list[dict[str, Any]], *, phase: str = "") -> str:
+    """Return a short Cadence Pivot cue if recent assistant turns repeat openings/phrasing or on retry."""
+    if phase in _RETRY_PHASES:
+        return (
+            "[Cadence Pivot]: This is a retry — take a genuinely fresh angle and opening rather than "
+            "hedging or repeating the previous phrasing. Anchor the line in one concrete detail from right now."
+        )
+    if not isinstance(messages, list):
+        return ""
+    assistant_turns = [
+        str(m.get("content") or "").strip()
+        for m in messages
+        if isinstance(m, dict) and m.get("role") == "assistant" and str(m.get("content") or "").strip()
+    ][-3:]
+    if len(assistant_turns) < 2:
+        return ""
+
+    openers = [_opening_bigram(t) for t in assistant_turns]
+    repeated_opener = ""
+    if openers[-1] and openers[-1] in openers[:-1]:
+        repeated_opener = openers[-1]
+
+    w_prev = _content_words(assistant_turns[-2])
+    w_last = _content_words(assistant_turns[-1])
+    jaccard = (len(w_prev & w_last) / len(w_prev | w_last)) if (w_prev and w_last) else 0.0
+
+    if repeated_opener or jaccard >= 0.45:
+        avoid = f" (do not open with '{repeated_opener}')" if repeated_opener else ""
+        return (
+            f"[Cadence Pivot]: Your recent replies fell into a repeated rhythm{avoid}. "
+            "Shift your opening and anchor this reply in one fresh sensory, visual, or conversational detail from right now."
+        )
+    return ""
 
 _TWIST_LOCK = threading.RLock()
 _TWIST_STATE: dict[str, Any] = {
@@ -250,6 +652,22 @@ def install(gw: Any, root: Path | None = None, log: Any = print) -> None:
                 lore_hits = matched_lore_notes(messages, load_lorebook(root))
                 if lore_hits:
                     parts.append("[Active Lore]: " + " ".join(lore_hits))
+
+            spoken_turn = (not tools) and (str(phase or "") not in _NON_SPOKEN_PHASES)
+
+            if spoken_turn:
+                ex_block = voice_exemplar_block(messages, cfg, root=root, count=2)
+                if ex_block:
+                    parts.append(ex_block)
+
+            if spoken_turn and bool(cfg.get("anti_folding_enabled", True)):
+                if detect_pushback(messages):
+                    parts.append(ANTI_FOLDING_NOTE)
+
+            if spoken_turn and bool(cfg.get("anti_rut_enabled", True)):
+                pivot = detect_cadence_rut(messages, phase=str(phase or ""))
+                if pivot:
+                    parts.append(pivot)
 
             if parts:
                 messages = inject_at_depth(messages, "\n".join(parts), depth=depth)

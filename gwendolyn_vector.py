@@ -45,6 +45,8 @@ from dual_voice import install as install_dual_voice, attach as attach_dual_voic
 install_dual_voice(gw, gw.log)
 from authors_note import install as install_authors_note, attach as attach_authors_note
 install_authors_note(gw, root=PATCHES, log=gw.log)
+from session_recall import install as install_session_recall
+install_session_recall(gw, root=PATCHES, log=gw.log)
 from civet_modes import install as install_civet_modes
 install_civet_modes(gw, gw.log)
 from motion_modes import install as install_motion_modes
@@ -116,6 +118,12 @@ from arc_memory import install as install_arc_memory
 install_arc_memory(gw, root=PATCHES, log=gw.log)
 from flight_recorder import install as install_flight_recorder, attach as attach_flight_recorder
 install_flight_recorder(gw, RUN, log=gw.log)
+from prompt_diet import install as install_prompt_diet
+install_prompt_diet(gw, gw.log)
+from caption_overlay import install as install_caption_overlay
+install_caption_overlay(gw, root=PATCHES, log=gw.log)
+from binaural_bed import install as install_binaural_bed
+install_binaural_bed(gw, log=gw.log)
 
 # Outermost safety guard: read-only / diagnostic / prohibited-change prompts never trigger fast-path tools.
 _wrapped_direct_action = gw.direct_vector_action
