@@ -66,6 +66,10 @@ PERSIST_KEYS = frozenset({
     'binaural_bed_enabled',
     'binaural_bed_level_db',
     'binaural_bed_carrier_hz',
+    'dark_mode',
+    'video_vision_enabled',
+    'video_vision_cache_dir',
+    'mpc_port',
 })
 
 

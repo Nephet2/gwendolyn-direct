@@ -56,9 +56,11 @@ Over time she builds memories locally: continuity, narrative arcs, care notes an
 These parts of the development setup are deliberately left out:
 
 - **Signal Lab**, the offline audio-signal simulator Gwendolyn can also direct
-- **video vision and camera sight**, where she watches the video or a webcam
+- **live webcam / camera sight**, where she watches a webcam
 - **the Session Desk launcher**, which starts the model, voice and vision together
 - **the cloned development voice**
+
+*(Optional offline **Video Vision** pre-analysis + live MPC-HC sync IS included — see [docs/VIDEO_VISION_SETUP.md](docs/VIDEO_VISION_SETUP.md)!)*
 
 The core of the app still contains some Signal Lab code. This build always starts in Vector mode.
 

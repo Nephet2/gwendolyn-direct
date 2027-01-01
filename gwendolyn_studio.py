@@ -486,6 +486,8 @@ class GwendolynStudioApp:
             ("prompt_diet_enabled", "Prompt Diet (Faster 12B Turns & KV-Cache)", True),
             ("caption_overlay_enabled", "Real-Time Transparent Caption Overlay (Desktop)", False),
             ("binaural_bed_enabled", "Real-Time Binaural Audio Bed (Headphones)", False),
+            ("video_vision_enabled", "Video Vision (Pre-Analysed MPC-HC Sync)", False),
+            ("dark_mode", "Dark Mode (Main Live Gwendolyn Window)", False),
         ):
             var = tk.BooleanVar(value=bool(self._cfg.get(key, default_val)))
             self.feature_bools[key] = var

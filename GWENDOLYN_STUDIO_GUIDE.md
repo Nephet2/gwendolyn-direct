@@ -29,6 +29,8 @@ Double-click **`GWENDOLYN_STUDIO.bat`** after running `SETUP_GWENDOLYN.bat` once
 - **Prompt Diet (Faster 12B Turns & KV-Cache):** Keeps the top system prompt static for `llama-server` KV-cache reuse, windows older spoken history, compacts video foresight blocks, and caps wasted spoken token generation.
 - **Real-Time Transparent Caption Overlay (`overlay_captions.json`):** Opt-in click-through transparent desktop overlay that flashes short visual cues synced to Civet transitions, Vector events, and heated spoken turns (zero VRAM, never steals focus).
 - **Real-Time Binaural Audio Bed (Headphones):** Opt-in gentle stereo binaural sine bed that smoothly glides from relaxed Alpha (10 Hz) in Warm-Up down to deep Theta (5.5 Hz) during Edge/Denial.
+- **Video Vision (Pre-Analysed MPC-HC Sync):** Opt-in zero-VRAM companion that reads pre-analysed 4-second video timelines (`tools/analyse_video.py` → `vision-cache/`) and weaves live on-screen visuals + upcoming beats into Gwendolyn's narration during MPC-HC playback. See `docs/VIDEO_VISION_SETUP.md`.
+- **Dark Mode (Main Live Gwendolyn Window):** Applies Gwendolyn Studio's dark slate theme to the main live Gwendolyn window (also toggleable live inside Session Features).
 - **TTS Voice Backend & Civet Sensor Mode:** Choose `kokoro`, `chatterbox`, `f5`, or `voicestudio`, and `Clench` or `Balloon (Swell)`.
 - Click **`Save Session Features`** — writes to `config.json` and pushes live if Gwendolyn is already running.
 

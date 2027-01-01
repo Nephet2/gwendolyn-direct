@@ -124,6 +124,8 @@ from caption_overlay import install as install_caption_overlay
 install_caption_overlay(gw, root=PATCHES, log=gw.log)
 from binaural_bed import install as install_binaural_bed
 install_binaural_bed(gw, log=gw.log)
+from video_vision import install as install_video_vision
+install_video_vision(gw, root=ROOT, log=gw.log)
 
 # Outermost safety guard: read-only / diagnostic / prohibited-change prompts never trigger fast-path tools.
 _wrapped_direct_action = gw.direct_vector_action
@@ -207,6 +209,8 @@ def session_features_panel(application, save_config):
     attach_still_game(application, save_config, parent=tab)
     attach_voice_games(application, save_config, parent=tab)
     attach_flight_recorder(application, save_config, RUN, parent=tab)
+    from dark_mode import attach as attach_dark_mode
+    attach_dark_mode(application, save_config, parent=tab, log=gw.log)
 
 
 creative_entry.voice_panel = session_features_panel
