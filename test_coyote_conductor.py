@@ -67,6 +67,44 @@ class CoyoteConductorTests(unittest.TestCase):
         c_res.ollama_chat([{"role": "system", "content": "STATIC_TOP"}, {"role": "user", "content": "Hi"}], phase="first-pass")
         self.assertEqual(len(seen_msgs[-1]), 2)
 
+    def test_volume_band_clamping_and_journal_logging(self):
+        coyote_conductor._VOL_BASELINE.clear()
+        coyote_conductor._LAST_CACHE.update({"ts": 0.0, "state": None})
+
+        class FakeCore:
+            def __init__(self):
+                self.posts = []
+                self.journal = []
+                self.conducted_decision_count = 0
+                self.last_action_ledger = {"executed": [], "failed": []}
+
+            def vector_post(self, path, payload):
+                self.posts.append((path, payload))
+                return {"ok": True}
+
+            def _journal_event(self, ev, data):
+                self.journal.append((ev, data))
+
+        core = FakeCore()
+        st = {"backend": "coyote_v3", "coyote": {"running": True, "preset": "No AM/FM (Pure)", "channel_a": {"volume": 0.70}, "channel_b": {"volume": 0.70}}}
+
+        # +10% voice request moves both channels to 0.80 and journals both actions
+        desc = coyote_conductor._maybe_execute_user_request(core, "turn it up a lot", st, log=lambda *_: None)
+        self.assertIn("Channel A", desc)
+        self.assertEqual(core.posts[-2:], [("/v1/channel/a", {"volume": 0.8}), ("/v1/channel/b", {"volume": 0.8})])
+        self.assertEqual(core.conducted_decision_count, 2)
+        self.assertEqual(len(core.journal), 2)
+
+        # Another +10% request clamps strictly at baseline + 15% (0.85)
+        st["coyote"]["channel_a"]["volume"] = 0.80
+        st["coyote"]["channel_b"]["volume"] = 0.80
+        coyote_conductor._maybe_execute_user_request(core, "turn it up a lot", st, log=lambda *_: None)
+        self.assertEqual(core.posts[-2:], [("/v1/channel/a", {"volume": 0.85}), ("/v1/channel/b", {"volume": 0.85})])
+
+        # Reset returns cleanly to 0.70 baseline
+        coyote_conductor._maybe_execute_user_request(core, "back to baseline", st, log=lambda *_: None)
+        self.assertEqual(core.posts[-2:], [("/v1/channel/a", {"volume": 0.7}), ("/v1/channel/b", {"volume": 0.7})])
+
 
 if __name__ == "__main__":
     unittest.main()
