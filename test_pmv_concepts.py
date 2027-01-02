@@ -67,6 +67,23 @@ class CaptionOverlayTests(unittest.TestCase):
         self.assertEqual(res["category"], "civet_denial")
         self.assertEqual(caption_overlay.latest_caption()["text"], res["text"])
 
+    def test_flash_civet_transition_direct_hook_and_cooldown(self):
+        caption_overlay._LAST_CIVET_FLASH_AT = 0.0
+        cfg = {"caption_overlay_enabled": True, "voice_exemplars_pack": "full_on", "caption_overlay_civet_cooldown_s": 8.0}
+        # Routine neutral is ignored
+        self.assertIsNone(caption_overlay.flash_civet_transition("neutral", "", cfg, show_ui=False))
+        # Direct denial fires immediately
+        res = caption_overlay.flash_civet_transition("denial", "civhigh_trip", cfg, show_ui=False)
+        self.assertIsNotNone(res)
+        self.assertEqual(res["category"], "civet_denial")
+        # Immediate repeat within 8 s cooldown is deduped
+        self.assertIsNone(caption_overlay.flash_civet_transition("escalate", "", cfg, show_ui=False))
+        # After cooldown reset, escalate fires
+        caption_overlay._LAST_CIVET_FLASH_AT = 0.0
+        res2 = caption_overlay.flash_civet_transition("escalate", "", cfg, show_ui=False)
+        self.assertIsNotNone(res2)
+        self.assertEqual(res2["category"], "civet_escalate")
+
 
 class BinauralBedTests(unittest.TestCase):
     def test_tier_beat_frequencies(self):

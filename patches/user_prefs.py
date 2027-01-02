@@ -72,6 +72,7 @@ PERSIST_KEYS = frozenset({
     'mpc_port',
     'silent_conductor_mode',
     'audio_trance_vector_cues',
+    'stim_backend',
 })
 
 

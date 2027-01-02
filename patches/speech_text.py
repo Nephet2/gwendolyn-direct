@@ -3,7 +3,7 @@ import re
 
 # Leaked control/stage tags like [voice: soft], [civet: denial], [Cadence Pivot], etc.
 _BRACKET_TAG_RE = re.compile(
-    r"\[(?:voice|civet|tone|mood|cue|pause|beat|stage|action|sfx|author'?s note|"
+    r"\[(?:voice|civet|coyote_(?:preset|scene|harmony|texture|event|am|fm)|tone|mood|cue|pause|beat|stage|action|sfx|author'?s note|"
     r"narrative pov|temporary personality drift|active lore|hold frame|cadence pivot|"
     r"spoken cadence reference)\b[^\]]*\]",
     re.I,
@@ -41,4 +41,12 @@ def for_speech(text):
     text = re.sub(r"([.!?,;:])\s*,\s*", r"\1 ", text)
     text = re.sub(r",\s*([.!?,;:])", r"\1", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
-    return text.strip(" ,")
+    text = text.strip(" ,")
+    # If a reply was hard-clipped mid-sentence by max_tokens, trim back to the last complete sentence.
+    if len(text) >= 40 and text[-1] not in ".!?\u2026\"'\u201d\u2019":
+        m = list(re.finditer(r"[.!?][\"'\u201d\u2019]?(?:\s+|$)", text))
+        if m:
+            trimmed = text[: m[-1].end()].strip()
+            if len(trimmed) >= 15:
+                text = trimmed
+    return text

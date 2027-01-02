@@ -46,10 +46,10 @@ def _fake_gw(requests_mod):
 class PromptDietTests(unittest.TestCase):
     def test_token_cap_spoken_vs_asked_vs_short_vs_tools_and_json(self):
         base = [{"role": "user", "content": "That feels intense."}]
-        self.assertEqual(prompt_diet.token_cap_for("first-pass", base, None), 220)
-        self.assertEqual(prompt_diet.token_cap_for("dual-voice-bounce", base, None), 160)
+        self.assertEqual(prompt_diet.token_cap_for("first-pass", base, None), 280)
+        self.assertEqual(prompt_diet.token_cap_for("dual-voice-bounce", base, None), 210)
         asked = [{"role": "user", "content": "Give me a summary of tonight's plan."}]
-        self.assertEqual(prompt_diet.token_cap_for("first-pass", asked, None), 360)
+        self.assertEqual(prompt_diet.token_cap_for("first-pass", asked, None), 420)
         # Never cap tools, care, or JSON/cue phases
         self.assertIsNone(prompt_diet.token_cap_for("first-pass", base, [{"type": "function"}]))
         self.assertIsNone(prompt_diet.token_cap_for("signal-level-cue", base, None))
@@ -98,7 +98,7 @@ class PromptDietTests(unittest.TestCase):
 
         core = gw.GwendolynCore({})
         core.ollama_chat([{"role": "system", "content": "sys"}, {"role": "user", "content": "Hi"}], None, phase="first-pass")
-        self.assertEqual(posted[-1][1]["max_tokens"], 220)
+        self.assertEqual(posted[-1][1]["max_tokens"], 280)
 
         # Tool calls remain uncapped (800)
         core.ollama_chat([{"role": "system", "content": "sys"}, {"role": "user", "content": "Hi"}], [{"type": "function"}], phase="first-pass")

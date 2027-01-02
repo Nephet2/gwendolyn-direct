@@ -185,6 +185,27 @@ def detect_user_civet_request(text: str) -> dict[str, Any] | None:
     return {"mode": mode} if mode else None
 
 
+def _notify_overlay_civet(core: Any, to_mode: str, reason: str = "", log: Any = print) -> None:
+    """Trigger immediate caption overlay (+ /stage) flash on Civet mode transition."""
+    try:
+        from pathlib import Path
+        try:
+            import caption_overlay as _co
+        except ImportError:
+            from patches import caption_overlay as _co  # type: ignore
+        cfg = getattr(core, "cfg", None) or {}
+        _co.flash_civet_transition(
+            to_mode,
+            reason=reason,
+            cfg=cfg,
+            root=Path(__file__).resolve().parent,
+            show_ui=True,
+            log=log,
+        )
+    except Exception:
+        pass
+
+
 def apply_civet_payload(core: Any, payload: dict[str, Any], log: Any = print) -> tuple[bool, str]:
     poster = getattr(core, "vector_post", None)
     if not callable(poster):
@@ -195,6 +216,8 @@ def apply_civet_payload(core: Any, payload: dict[str, Any], log: Any = print) ->
         if ok:
             mode = res.get("civet_mode", payload.get("mode", ""))
             log(f"CIVET MODE applied: {payload} -> {mode}")
+            if payload.get("mode"):
+                _notify_overlay_civet(core, str(mode or payload.get("mode") or ""), reason="explicit", log=log)
             return True, str(mode)
         return False, str((res or {}).get("error") or "failed")
     except Exception as exc:
@@ -326,12 +349,14 @@ def _check_civet_events(core: Any, orig_chat: Any, gw: Any, log: Any) -> None:
     trans = info.get("last_transition")
     if isinstance(trans, dict) and trans.get("at") is not None:
         t_at = trans.get("at")
+        direct_visual = False
         with _LOCK:
             if _STATE["last_transition_at"] is None:
                 _STATE["last_transition_at"] = t_at
                 is_new = False
             elif t_at != _STATE["last_transition_at"]:
                 _STATE["last_transition_at"] = t_at
+                direct_visual = True
                 cooldown_ok = (now - _STATE["last_narrated_at"]) >= _effective_cooldown(TRANSITION_COOLDOWN_SECONDS, now)
                 is_new = _is_notable_transition(trans) and cooldown_ok and not _STATE["inflight"]
                 if is_new:
@@ -339,6 +364,13 @@ def _check_civet_events(core: Any, orig_chat: Any, gw: Any, log: Any) -> None:
                     _STATE["last_narrated_at"] = now
             else:
                 is_new = False
+        if direct_visual:
+            _notify_overlay_civet(
+                core,
+                str(trans.get("to") or ""),
+                reason=str(trans.get("reason") or ""),
+                log=log,
+            )
         if is_new:
             to_mode = str(trans.get("to") or "neutral")
             frm_mode = str(trans.get("from") or "")

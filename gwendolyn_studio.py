@@ -159,7 +159,7 @@ class GwendolynStudioApp:
     def __init__(self) -> None:
         self.root = tk.Tk()
         self.root.title("Gwendolyn Studio — Persona & Cast · Scenario & Arc · Session Features · Launch")
-        self.root.geometry("1140x800")
+        self.root.geometry("1140x880")
         self.root.minsize(960, 660)
         self.root.configure(bg="#0f172a")
 
@@ -502,6 +502,21 @@ class GwendolynStudioApp:
         self.binaural_level_var = tk.StringVar(value=cur_db_lbl)
         ttk.Combobox(r_bin, textvariable=self.binaural_level_var, values=[lbl for _, lbl in BINAURAL_LEVELS], state="readonly", width=18).pack(side="left")
 
+        r_sb = ttk.Frame(right, style="Card.TFrame")
+        r_sb.pack(fill="x", pady=(6, 0))
+        ttk.Label(r_sb, text="Stim Backend:", style="Card.TLabel", width=15).pack(side="left")
+        cur_sb = str(self._cfg.get("stim_backend") or "restim_vector")
+        self.stim_backend_var = tk.StringVar(
+            value="Vector-Coyote 3.0 (BLE)" if cur_sb == "vector_coyote" else "Restim Vector 1A (ReStim)"
+        )
+        ttk.Combobox(
+            r_sb,
+            textvariable=self.stim_backend_var,
+            values=["Restim Vector 1A (ReStim)", "Vector-Coyote 3.0 (BLE)"],
+            state="readonly",
+            width=24,
+        ).pack(side="left")
+
         r_ov = ttk.Frame(right, style="Card.TFrame")
         r_ov.pack(fill="x", pady=(8, 0))
         tk.Button(r_ov, text="Edit overlay_captions.json", bg="#334155", fg="#e2e8f0", font=("Segoe UI", 8, "bold"), relief="flat", padx=8, pady=3, cursor="hand2", command=self._open_overlay_captions).pack(side="left")
@@ -602,6 +617,7 @@ class GwendolynStudioApp:
             "voice_exemplars_mode": ex_mode_key,
             "voice_exemplars_pack": ex_pack_key,
             "binaural_bed_level_db": bin_db,
+            "stim_backend": ("vector_coyote" if "Coyote" in self.stim_backend_var.get() else "restim_vector"),
             "movement_game_mode": self.movement_game_var.get(),
             "authors_note_enabled": bool(self.an_enabled_var.get()),
             "authors_note_text": self.an_text.get("1.0", "end").strip(),

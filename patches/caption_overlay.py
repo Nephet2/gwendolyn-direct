@@ -43,10 +43,12 @@ _CACHE: dict[str, Any] = {"path": "", "mtime": -1.0, "data": None}
 _LAST_PICK: dict[str, int] = {}
 _LATEST: dict[str, Any] = {"text": "", "category": "", "color": "#f8fafc", "ts": 0.0, "duration_s": 0.0}
 _LAST_SPOKEN_FLASH_AT = 0.0
+_LAST_CIVET_FLASH_AT = 0.0
 DEFAULT_DURATION_S = 10.0
 DEFAULT_FADE_OUT_S = 2.0
 DEFAULT_VOICE_DELAY_S = 1.0
 DEFAULT_SPOKEN_COOLDOWN_S = 18.0
+DEFAULT_CIVET_COOLDOWN_S = 8.0
 
 
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -470,6 +472,46 @@ def flash_for_event(
     return flash(txt, category=category, duration_s=dur, max_alpha=alpha, show_ui=show_ui)
 
 
+def flash_civet_transition(
+    to_mode: str,
+    reason: str = "",
+    cfg: dict[str, Any] | None = None,
+    *,
+    root: Path | None = None,
+    show_ui: bool = True,
+    log: Any = None,
+) -> dict[str, Any] | None:
+    """Directly flash the overlay (and /stage) on a Civet state transition without waiting for speech."""
+    global _LAST_CIVET_FLASH_AT, _LAST_SPOKEN_FLASH_AT
+    c = cfg or {}
+    if not bool(c.get("caption_overlay_enabled", False)):
+        return None
+    to = str(to_mode or "").strip().lower()
+    rsn = str(reason or "").strip().lower()
+    if to == "denial" or "civhigh" in rsn:
+        cat = "civet_denial"
+    elif to == "escalate":
+        cat = "civet_escalate"
+    elif to == "deescalate":
+        cat = "civet_deescalate"
+    else:
+        return None
+    now = time.monotonic()
+    min_gap = float(c.get("caption_overlay_civet_cooldown_s", DEFAULT_CIVET_COOLDOWN_S))
+    with _LOCK:
+        if (now - _LAST_CIVET_FLASH_AT) < min_gap:
+            return None
+        _LAST_CIVET_FLASH_AT = now
+        _LAST_SPOKEN_FLASH_AT = now
+    flashed = flash_for_event(cat, c, root=root, show_ui=show_ui)
+    if flashed and callable(log):
+        try:
+            log(f"CAPTION OVERLAY [direct civet -> {cat}]: {flashed['text']!r}")
+        except Exception:
+            pass
+    return flashed
+
+
 def install(gw: Any, root: Path | None = None, log: Any = print) -> list[str]:
     """Hook GwendolynCore.enqueue_voice to trigger synced real-time caption flashes."""
     cls = gw.GwendolynCore
@@ -488,7 +530,8 @@ def install(gw: Any, root: Path | None = None, log: Any = print) -> list[str]:
                 now = time.monotonic()
                 cooldown = float(cfg.get("caption_overlay_cooldown_s", DEFAULT_SPOKEN_COOLDOWN_S))
                 is_priority = cat in ("civet_denial", "civet_escalate", "vector_event")
-                if is_priority or (now - _LAST_SPOKEN_FLASH_AT >= cooldown):
+                recent_direct_civet = cat in ("civet_denial", "civet_escalate", "civet_deescalate") and (now - _LAST_CIVET_FLASH_AT) < 10.0
+                if not recent_direct_civet and (is_priority or (now - _LAST_SPOKEN_FLASH_AT >= cooldown)):
                     _LAST_SPOKEN_FLASH_AT = now
                     delay_s = float(cfg.get("caption_overlay_delay_s", DEFAULT_VOICE_DELAY_S))
                     cfg_snap = dict(cfg)

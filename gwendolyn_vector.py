@@ -128,6 +128,8 @@ from video_vision import install as install_video_vision
 install_video_vision(gw, root=ROOT, log=gw.log)
 from audio_trance_conductor import install as install_audio_trance
 install_audio_trance(gw, root=ROOT, log=gw.log)
+from coyote_conductor import install as install_coyote_conductor
+install_coyote_conductor(gw, log=gw.log)
 
 # Outermost safety guard: read-only / diagnostic / prohibited-change prompts never trigger fast-path tools.
 _wrapped_direct_action = gw.direct_vector_action

@@ -40,9 +40,9 @@ ASKED_FOR_MORE_RE = re.compile(
 FORESIGHT_MARKER = "COMING UP NEXT IN THE VIDEO"
 
 DEFAULT_MAX_HISTORY = 14        # last 14 user/assistant messages (7 exchanges)
-DEFAULT_LONG_MAX_TOKENS = 220   # ~150 words (comfortably above 100-word reply cap)
-DEFAULT_ASKED_MAX_TOKENS = 360  # when user explicitly asks for brief/plan/summary
-DEFAULT_SHORT_MAX_TOKENS = 160  # bounce / rotation / event / pressure lines
+DEFAULT_LONG_MAX_TOKENS = 280   # ~190 words (headroom to finish sentences cleanly without clipping)
+DEFAULT_ASKED_MAX_TOKENS = 420  # when user explicitly asks for brief/plan/summary
+DEFAULT_SHORT_MAX_TOKENS = 210  # bounce / rotation / event / pressure lines
 
 _LOCAL = threading.local()
 
